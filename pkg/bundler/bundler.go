@@ -1,7 +1,7 @@
 // Package bundler builds a JavaScript or TypeScript program with tsgo and resolves imports through its bundler resolver.
 // App mode links one bundle per entry; library mode emits one file per local module and leaves bare imports external.
 // Externals stay as import/require calls, and source maps and declarations are off unless set, as in tsc.
-// Options supports multiple outputs, Define/Drop, Alias, asset queries, CSS, a resolve hook, and a transpile cache.
+// Options supports multiple outputs, Define/Drop, Alias, asset queries, CSS, HTML entries, a resolve hook, and a transpile cache.
 // App mode with OutDir splits shared modules and import() targets into chunk files.
 // Compiler options from tsconfig reach emit through Options.CompilerOptions.
 // With Options.FS and Options.CWD, a build never uses the OS file system and can run on a virtual FS in wasm.
@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/startracex/build/pkg/asset"
@@ -203,21 +204,37 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 				b.emitEntryCSS(result, outputs[0].OutFile, root)
 			}
 		}
+		result.Sources = b.sources
+		// Pages join the file set before the hook runs, so a plugin can rewrite a page and the manifest lists it.
+		if err := b.emitPages(result); err != nil {
+			return nil, err
+		}
 		if outputs[0].Manifest {
 			result.Files = append(result.Files, manifestOutput(outputs[0], result.Manifest)...)
 		}
 		hookCtx := plugin.HookCtx{Context: ctx}
+		var before []Output
+		if len(opts.Plugins) > 0 {
+			before = slices.Clone(result.Files)
+		}
 		if err := applyGenerateBundle(opts.Plugins, hookCtx, result); err != nil {
 			return nil, err
 		}
+		remapRenamedOutputs(before, result)
 		if err := b.minifyFiles(result); err != nil {
 			return nil, err
 		}
-		result.Sources = b.sources
 		return result.finishResult(write)
 	}
 	merged := &Result{Manifest: map[string]string{}, Sources: b.sources}
-	for _, out := range outputs {
+	// Manifest files are written after the pages so a page is listed in them.
+	type manifestTarget struct {
+		out      OutputOptions
+		manifest map[string]string
+		pages    bool
+	}
+	var manifests []manifestTarget
+	for i, out := range outputs {
 		sub, err := b.emitForFormat(out, roots)
 		if err != nil {
 			return nil, err
@@ -233,10 +250,7 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 		}
 		merged.Files = append(merged.Files, sub.Files...)
 		if out.Manifest {
-			for _, file := range manifestOutput(out, sub.Manifest) {
-				file.Path = b.uniqueOutputPath(file.Path)
-				merged.Files = append(merged.Files, file)
-			}
+			manifests = append(manifests, manifestTarget{out: out, manifest: sub.Manifest, pages: i == 0})
 		}
 		if merged.entry == "" {
 			merged.entry = sub.entry
@@ -246,11 +260,31 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 	prevOutput := b.output
 	b.output = outputs[0]
 	b.emitAssetFiles(merged)
+	err = b.emitPages(merged)
 	b.output = prevOutput
+	if err != nil {
+		return nil, err
+	}
+	for _, target := range manifests {
+		if target.pages {
+			for _, page := range b.pages {
+				target.manifest[filepath.ToSlash(page.path)] = b.sources[filepath.ToSlash(page.path)]
+			}
+		}
+		for _, file := range manifestOutput(target.out, target.manifest) {
+			file.Path = b.uniqueOutputPath(file.Path)
+			merged.Files = append(merged.Files, file)
+		}
+	}
 	hookCtx := plugin.HookCtx{Context: ctx}
+	var before []Output
+	if len(opts.Plugins) > 0 {
+		before = slices.Clone(merged.Files)
+	}
 	if err := applyGenerateBundle(opts.Plugins, hookCtx, merged); err != nil {
 		return nil, err
 	}
+	remapRenamedOutputs(before, merged)
 	if err := b.minifyFiles(merged); err != nil {
 		return nil, err
 	}
@@ -334,7 +368,9 @@ type bundler struct {
 	loading    map[string]bool
 	// outputPaths maps module id -> rendered output path so relative imports follow hashed names.
 	outputPaths map[string]string
-	res         *resolve.Resolver
+	// pages holds the parsed HTML entries, rendered once every module has an output path.
+	pages []*htmlPage
+	res   *resolve.Resolver
 	// sources maps source paths to rendered output paths.
 	sources map[string]string
 	units   map[string]*unit
@@ -410,6 +446,25 @@ func (b *bundler) load(path string) error {
 		src = string(srcBytes)
 		sourceText = src
 	}
+	return b.processModule(id, path, src, sourceText, loadedFromPlugin)
+}
+
+// loadVirtual registers a module whose text did not come from the file system, such as an inline
+// <script type="module"> extracted from a page. Its path only has to look like the file it stands for.
+func (b *bundler) loadVirtual(path, text string) error {
+	id := modpath.ModuleID(path)
+	if b.loading[id] {
+		return nil
+	}
+	if _, done := b.units[id]; done {
+		return nil
+	}
+	b.loading[id] = true
+	return b.processModule(id, path, text, text, false)
+}
+
+// processModule parses, transpiles, transforms, and registers one module, then loads what it imports.
+func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlugin bool) error {
 	parsePath := path
 	if loadedFromPlugin && modpath.Ext(path) == "" {
 		parsePath = path + ".js"
@@ -836,6 +891,48 @@ func combineResolveHook(ctx context.Context, plugins []plugin.Plugin, user func(
 			return path, false, uok, uerr
 		}
 		return "", false, false, nil
+	}
+}
+
+// remapRenamedOutputs points Sources and Manifest at the name a plugin gave a file it moved, so a hook
+// that hashes or renames outputs leaves no stale path behind. Content is the only link left once the old
+// name is gone, and a file whose text the hook also edited cannot be matched.
+func remapRenamedOutputs(before []Output, result *Result) {
+	if len(before) == 0 {
+		return
+	}
+	present := make(map[string]bool, len(result.Files))
+	byData := make(map[string]string, len(result.Files))
+	for _, file := range result.Files {
+		present[file.Path] = true
+		if file.Data == "" {
+			continue
+		}
+		if _, seen := byData[file.Data]; !seen {
+			byData[file.Data] = file.Path
+		}
+	}
+	renames := map[string]string{}
+	for _, file := range before {
+		if file.Data == "" || present[file.Path] {
+			continue
+		}
+		if moved, ok := byData[file.Data]; ok && moved != file.Path {
+			renames[file.Path] = moved
+		}
+	}
+	if len(renames) == 0 {
+		return
+	}
+	for key, value := range result.Sources {
+		if moved, ok := renames[value]; ok {
+			result.Sources[key] = moved
+		}
+	}
+	for key, value := range result.Manifest {
+		if moved, ok := renames[value]; ok {
+			result.Manifest[key] = moved
+		}
 	}
 }
 

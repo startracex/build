@@ -109,7 +109,17 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 	if err != nil {
 		return nil, nil, err
 	}
+	// An .html entry stands for the modules its tags load, so the pages never reach the module loader.
+	entries, err := expandHTMLEntries(opts.FS, roots)
+	if err != nil {
+		return nil, nil, err
+	}
+	roots = entries.roots
 	rootDir := effectiveRootDir(opts, cwd)
+	if rootDir == "" && len(entries.pages) > 0 {
+		// A page anchors the layout: dist/index.html and dist/main.js, not dist/src/index.html.
+		rootDir = filepath.Dir(entries.pages[0].path)
+	}
 	if err := define.Validate(opts.Define, opts.Drop); err != nil {
 		return nil, nil, err
 	}
@@ -144,6 +154,7 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 		sourceMap:    anySourceMap(outputs, compilerOpts),
 		compilerOpts: compilerOpts,
 		cache:        transpileCache,
+		pages:        entries.pages,
 	}
 	if b.cache != nil {
 		// Transform settings are fixed per build, so fingerprint them once.
@@ -169,7 +180,13 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 	}
 	b.res = res
 	for _, root := range roots {
-		if err := b.load(root); err != nil {
+		var err error
+		if text, inline := entries.inline[root]; inline {
+			err = b.loadVirtual(root, text)
+		} else {
+			err = b.load(root)
+		}
+		if err != nil {
 			return nil, nil, err
 		}
 	}

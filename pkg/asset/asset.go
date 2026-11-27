@@ -92,12 +92,13 @@ func KindForPath(abs string, q Query) (Kind, bool) {
 }
 
 // IsExt reports whether ext (with dot) is a known static asset extension.
+// A page imported from a module is copied like any other asset; only an entry page is rewritten.
 func IsExt(ext string) bool {
 	switch strings.ToLower(ext) {
 	case ".css", ".scss", ".sass", ".less",
 		".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
 		".woff", ".woff2", ".ttf", ".eot",
-		".txt", ".md", ".svgz":
+		".txt", ".md", ".svgz", ".html", ".htm":
 		return true
 	default:
 		return false

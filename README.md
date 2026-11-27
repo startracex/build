@@ -76,7 +76,16 @@ Without a placeholder, `-o` still requires exactly one entry.
 
 ### HTML entry
 
-An `.html` file can be used as an entry. It is parsed with `golang.org/x/net/html`: local `<script src>` targets are bundled as JavaScript entries and local `<link rel="stylesheet" href>` targets are copied. The emitted HTML has those URLs rewritten to the generated files; external/data URLs and inline scripts are left untouched.
+An `.html` file can be an entry, from the CLI or from `Options.Entries`. The page is scanned for the references the build owns, and the output is that source with **only those URLs replaced**: doctype case, quoting, self-closing tags, indentation, and comments come through byte for byte, the way Vite's `transformIndexHtml` hands back the page it was given.
+
+- `<script src>` pointing at a local source file is bundled as a JavaScript entry. A `src` the build cannot read fails the build instead of leaving a path that will not exist in the output.
+- `<script type="module">` with an inline body is extracted to a virtual module named after the page, so its imports resolve and the tag keeps a `src` (`index.html` yields `index.0.js`).
+- `<link rel="stylesheet" href>` is copied to the output. Any other `<link href>`, plus `img[src|srcset]`, `source[src|srcset]`, `video[src|poster]`, `image[href|xlink:href]`, and `use[href|xlink:href]`, is copied as a hashed asset — the same attribute set Vite rewrites.
+- External URLs, root-relative URLs (`/...`), `data:`/`mailto:` and other schemes, and non-JavaScript `type`s (`importmap`, `application/json`, `text/template`) are left alone. A classic inline `<script>` stays inline, because bundling it would move it out of the page's global scope.
+
+A file that both a module imports and a page references is emitted once, under one name.
+
+Pages and the files they reference are deduplicated: two pages sharing a script or a stylesheet emit it once. The page itself joins `Result.Files` before `GenerateBundle` runs, so a plugin can rewrite it and `--manifest` lists it.
 
 ```bash
 build --outdir dist index.html
@@ -91,6 +100,12 @@ Both layouts accept an HTML entry:
 build --outdir dist --mode app index.html
 # one file per module
 build --outdir dist --mode lib index.html
+```
+
+A page imported from a module is a plain asset, not an entry: the build emits a hashed copy and yields its URL, and `?raw` yields the text.
+
+```js
+import page from "./page.html"; // "./page-1a2b3c4d.html"
 ```
 
 ### Output alignment
@@ -229,7 +244,9 @@ Dynamic CJS factories (`__commonJS`) keep the factory body; static CJS shape ana
 
 `Options.Plugins` (`pkg/plugin`): `Resolve`, `Load`, `Transform`, `GenerateBundle`.
 
-Order: **transpile → Transform → define/drop (with branch fold) → link/wrap → source maps → GenerateBundle**.
+Order: **transpile → Transform → define/drop (with branch fold) → link/wrap → source maps → pages → GenerateBundle**.
+
+`GenerateBundle` sees every emitted file, HTML pages included, so a hook can rewrite a page in the same pass as the scripts it loads. When a hook renames a file without changing its text, `Result.Sources` and `Result.Manifest` follow the new name; a file whose text the hook also rewrote cannot be matched, so the hook owns the paths it invented.
 
 ### Define and drop
 
@@ -297,10 +314,11 @@ result, err := bundler.Build(context.Background(), bundler.Options{
 
 ## Not supported
 
-- Minify
 - Full Rollup plugin surface (`renderChunk`, watch hooks, …)
 - `import.meta.url` / `import.meta.env` rewriting
 - CSS Modules / PostCSS / style injection into JS (app CSS is concatenated; `?url` assets are content-hashed)
+- `url()` inside a `<style>` block of an HTML entry (only attribute URLs are rewritten)
+- `modulepreload` links for an entry chunk's static imports
 - Dynamic CJS factories (`__commonJS`) keep the whole factory body
 - Type-checking a single-file app bundle (library declarations use the checker)
 - Module Federation

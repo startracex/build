@@ -133,7 +133,7 @@ func entryFile(path string) bool {
 	if _, inDeps := modpath.NodeModulesRel(path); inDeps {
 		return false
 	}
-	return asset.IsSource(path) || modpath.LowerExt(path) == ".html"
+	return asset.IsSource(path) || modpath.HasAnyExt(path, ".html", ".htm")
 }
 
 func uniqueFiles(paths []string) ([]string, error) {

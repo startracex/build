@@ -117,10 +117,6 @@ func action(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	htmlDocs, entries, err := prepareHTMLEntries(entries)
-	if err != nil {
-		return err
-	}
 
 	explicitFormats := c.StringSlice("format")
 	formatSet := c.IsSet("format")
@@ -148,9 +144,6 @@ func action(c *cli.Context) error {
 		RootDir:           c.String("root-dir"),
 
 		Entries: entries}
-	if len(htmlDocs) > 0 && base.RootDir == "" {
-		base.RootDir = filepath.Dir(htmlDocs[0].path)
-	}
 	compilerOpts, err := applyTSConfig(c, &base, &baseOutput)
 	if err != nil {
 		return err
@@ -217,7 +210,7 @@ func action(c *cli.Context) error {
 		}
 		applyOutputPlan(&base, plan)
 		warnIgnoredFlags(c, &base, baseOutput, declaration)
-		return writeBuild(c, ctx, base, htmlDocs)
+		return writeBuild(c, ctx, base)
 	}
 
 	switch explicitMode {
@@ -240,7 +233,7 @@ func action(c *cli.Context) error {
 		return errors.New("tsconfig.json not found")
 	}
 	warnIgnoredFlags(c, &base, baseOutput, declaration)
-	return writeBuild(c, ctx, base, htmlDocs)
+	return writeBuild(c, ctx, base)
 }
 
 // applyEmitFlags records only flags the user set, so unset ones inherit tsconfig.
@@ -294,7 +287,7 @@ func parseKV(pairs []string) map[string]string {
 	return out
 }
 
-func writeBuild(c *cli.Context, ctx context.Context, opts bundler.Options, docs []*htmlDocument) error {
+func writeBuild(c *cli.Context, ctx context.Context, opts bundler.Options) error {
 	write := func(file bundler.Output) error {
 		if dir := filepath.Dir(file.Path); dir != "" && dir != "." {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -307,22 +300,8 @@ func writeBuild(c *cli.Context, ctx context.Context, opts bundler.Options, docs 
 		fmt.Fprintf(c.App.Writer, "wrote %s\n", file.Path)
 		return nil
 	}
-	result, err := bundler.Build(ctx, opts, write)
-	if err != nil {
-		return err
-	}
-	if len(docs) > 0 {
-		extra, err := renderHTMLDocuments(docs, opts, result)
-		if err != nil {
-			return err
-		}
-		for _, file := range extra {
-			if err := write(file); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	_, err := bundler.Build(ctx, opts, write)
+	return err
 }
 
 // writeFileString avoids a byte-slice conversion that would copy the whole file.
