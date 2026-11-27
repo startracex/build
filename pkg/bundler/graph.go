@@ -124,6 +124,10 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 		return nil, nil, err
 	}
 	outMode, err := normalizeMode(opts.Mode)
+	if err != nil && opts.Mode == "" && len(entries.pages) > 0 {
+		// A page only makes sense as a website, so an unset mode resolves to app for one.
+		outMode, err = ModeApp, nil
+	}
 	if err != nil {
 		return nil, nil, err
 	}

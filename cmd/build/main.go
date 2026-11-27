@@ -34,7 +34,7 @@ func run(args []string, stderr, stdout io.Writer) error {
 		Usage: "Bundle JavaScript and TypeScript",
 		Description: "With no output path, build reads tsconfig.json and emits one file per module.\n" +
 			"   --outfile writes bundles for a single entry; --outdir writes per-module or split output.\n" +
-			"   --mode app|lib selects the layout; it is inferred from the output path when omitted.\n" +
+			"   --mode app|lib selects the layout; it is inferred from the output path, and an HTML entry means app.\n" +
 			"   Output paths and --format are repeatable and aligned from the right.",
 		Flags: []cli.Flag{
 			&cli.StringSliceFlag{Name: "outfile", Aliases: []string{"o"}, Usage: "single-file bundle path (repeatable)"},
@@ -219,7 +219,12 @@ func action(c *cli.Context) error {
 	case bundler.ModeLib:
 		base.Mode = bundler.ModeLib
 	default:
-		base.Mode = bundler.ModeLib
+		// A page is a website; anything else stays a library unless --mode app says otherwise.
+		if bundler.HasPageEntries(base.Entries) {
+			base.Mode = bundler.ModeApp
+		} else {
+			base.Mode = bundler.ModeLib
+		}
 	}
 	if baseOutput.EntryFileNames != "" && len(outdirs) == 0 && baseOutput.OutDir == "" {
 		return errors.New("--entry-file-names requires --outdir")

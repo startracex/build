@@ -96,10 +96,12 @@ The HTML directory is used as the default root for emitted paths, unless `rootDi
 
 A page makes the build a website, so app output takes Vite's asset layout: entry scripts, split chunks, and assets all land under `assets/` with a content hash, and the page's URLs are rewritten to match. Pass `--entry-file-names`, `--chunk-file-names`, or `--asset-file-names` to override any of the three.
 
+An HTML entry implies app mode, so `--mode` is optional here:
+
 ```bash
 # one bundle per script, in the asset directory: dist/index.html + dist/assets/app-xxxxxxxx.js
-build --outdir dist --mode app index.html
-# one file per module
+build --outdir dist index.html
+# one file per module, if you really want the library layout behind a page
 build --outdir dist --mode lib index.html
 ```
 
@@ -143,7 +145,7 @@ build --mode app --outdir dist src/index.ts a.ts b.ts
 build --mode app --outdir dist src/index.ts
 ```
 
-`--mode` picks the output layout: `app` writes one bundle per entry and inlines package imports, `lib` writes one file per module and leaves package imports external. It is inferred from the output path when omitted: `--outfile` with a single entry is `app`, everything else is `lib`.
+`--mode` picks the output layout: `app` writes one bundle per entry and inlines package imports, `lib` writes one file per module and leaves package imports external. It is inferred when omitted: an HTML entry is `app`, `--outfile` with a single entry is `app`, and everything else is `lib`. The flag still matters for a plain source entry, which can go either way — a script that a page loads later, or a demo, wants `app`, while a package wants `lib`.
 
 Splitting follows the mode. In `app` mode with `--outdir` every `import()` target becomes its own chunk, so the dynamic import stays lazy; modules shared by several entries go to `chunks/shared-*.js`. In `lib` mode nothing is split and `import()` stays a real dynamic import of the emitted file. The one exception is `app` mode with `--outfile`: a single file cannot hold chunks, so the `import()` target is inlined into the bundle.
 
@@ -198,7 +200,7 @@ The compiler options that change the output are read from `tsconfig.json`. They 
 | `--global-name` | Required for `iife` / `umd`. |
 | `--jsx` | `react`, `react-jsx`, `react-jsxdev`, `preserve`, or `react-native`. `preserve` and `react-native` keep JSX syntax in the output. |
 | `--external` | Leave a package unbundled (repeatable). |
-| `--mode` | Output layout: `app` (one bundle per entry, packages inlined, `import()` split into chunks, no `.d.ts`) or `lib` (one file per module, packages external by default, nothing split). Inferred from the output path when omitted. |
+| `--mode` | Output layout: `app` (one bundle per entry, packages inlined, `import()` split into chunks, no `.d.ts`) or `lib` (one file per module, packages external by default, nothing split). Inferred when omitted: an HTML entry or a single `--outfile` entry is `app`, everything else is `lib`. |
 | `--bundle` | Bundle bare package imports in library output instead of leaving them external (alias `--bundle-node-modules`). |
 | `--deps-dir` | Directory for bundled packages in library output. Empty keeps `node_modules/<package>/...`; `--deps-dir vendor` writes `vendor/<package>/...`. |
 | `--conditions` | Extra `package.json` `"exports"` conditions (repeatable). They are used as given; the resolver never adds a platform-specific condition or changes `moduleResolution`. |

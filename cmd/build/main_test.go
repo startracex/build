@@ -96,6 +96,29 @@ func TestCLILibraryMode(t *testing.T) {
 	}
 }
 
+// findOutputPrefix returns the first file under root whose name starts with prefix; page builds hash
+// their file names, so a test cannot spell one out.
+func findOutputPrefix(t *testing.T, root, prefix string) string {
+	t.Helper()
+	var found string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasPrefix(d.Name(), prefix) {
+			found = path
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found == "" {
+		t.Fatalf("missing %s* under %s", prefix, root)
+	}
+	return found
+}
+
 func findOutput(t *testing.T, root, name string) string {
 	t.Helper()
 	var found string
@@ -656,21 +679,30 @@ func TestCLIHTMLEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), `src="./main.js"`) {
+	if !strings.Contains(string(body), `src="./assets/main-`) {
 		t.Fatalf("script src not rewritten:\n%s", body)
 	}
-	if !strings.Contains(string(body), `href="./style.css"`) {
+	if !strings.Contains(string(body), `href="./assets/style-`) {
 		t.Fatalf("stylesheet href not rewritten:\n%s", body)
 	}
-	css, err := os.ReadFile(filepath.Join(out, "style.css"))
+	css, err := os.ReadFile(findOutputPrefix(t, out, "style-"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(css), "color: red") {
 		t.Fatalf("stylesheet not copied:\n%s", css)
 	}
-	findOutput(t, out, "main.js")
-	findOutput(t, out, "util.js")
+	// The page makes this an app build, so the script is one bundle and util.ts has no file of its own.
+	js, err := os.ReadFile(findOutputPrefix(t, out, "main-"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), "hello") {
+		t.Fatalf("dependency not bundled:\n%s", js)
+	}
+	if _, err := os.Stat(filepath.Join(out, "util.js")); err == nil {
+		t.Fatalf("library layout used: %v", out)
+	}
 }
 
 func TestCLIHTMLEntrySingleBundle(t *testing.T) {
@@ -703,6 +735,30 @@ func TestCLIHTMLEntrySingleBundle(t *testing.T) {
 	}
 	if _, err := os.Stat(bundle); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestCLIHTMLEntryInfersAppMode checks that a page needs no --mode: a website bundles its scripts.
+func TestCLIHTMLEntryInfersAppMode(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.html"), `<!doctype html><html><body><script type="module" src="./main.ts"></script></body></html>`)
+	writeFile(t, filepath.Join(dir, "main.ts"), "import { value } from \"./util.js\";\nexport const n = value;\n")
+	writeFile(t, filepath.Join(dir, "util.ts"), "export const value = 1;\n")
+	t.Chdir(dir)
+	out := filepath.Join(dir, "dist")
+	if err := run([]string{"--outdir", out, "index.html"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(out, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `src="./assets/main-`) {
+		t.Fatalf("page not built as an app:\n%s", body)
+	}
+	// Library layout would leave one file per module beside the page.
+	if _, err := os.Stat(filepath.Join(out, "src")); err == nil {
+		t.Fatalf("library layout used: %v", out)
 	}
 }
 

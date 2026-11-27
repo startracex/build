@@ -405,6 +405,30 @@ func TestHTMLEntrySharesAssetsWithModules(t *testing.T) {
 	}
 }
 
+// TestHTMLEntryDefaultsToAppMode checks that a page needs no explicit mode: a website bundles its scripts instead of emitting one file per module.
+func TestHTMLEntryDefaultsToAppMode(t *testing.T) {
+	dir := htmlProject(t, map[string]string{
+		"index.html": `<html><body><script type="module" src="./main.ts"></script></body></html>`,
+		"main.ts":    "import { value } from \"./util.js\";\nexport const n = value;\n",
+		"util.ts":    "export const value = 1;\n",
+	})
+	result, err := Generate(context.Background(), Options{
+		Entries: []string{filepath.Join(dir, "index.html")},
+		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range result.Files {
+		if strings.Contains(filepath.Base(file.Path), "util") {
+			t.Fatalf("library layout used: %v", pathsOf(result.Files))
+		}
+	}
+	if page := pageFiles(t, result)["index.html"]; !strings.Contains(page, `src="./assets/main-`) {
+		t.Fatalf("page not built as an app:\n%s", page)
+	}
+}
+
 // TestHTMLEntryUsesAssetLayout checks the Vite layout a page build defaults to: scripts, chunks, and
 // assets under assets/ with a content hash, pages keeping their own directory, and no source mirror.
 func TestHTMLEntryUsesAssetLayout(t *testing.T) {

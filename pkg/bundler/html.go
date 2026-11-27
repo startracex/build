@@ -81,6 +81,18 @@ type htmlEntries struct {
 	inline map[string]string
 }
 
+// HasPageEntries reports whether any entry is an HTML page. A page is a website, so app layout is the
+// only sensible default for it: library layout would emit one file per module and leave the page's
+// script importing its siblings.
+func HasPageEntries(entries []string) bool {
+	for _, entry := range entries {
+		if ext := modpath.LowerExt(entry); ext == ".html" || ext == ".htm" {
+			return true
+		}
+	}
+	return false
+}
+
 // expandHTMLEntries splits .html entries into pages and module roots, keeping the first-seen order.
 // Repeated pages and repeated references collapse to one entry, so a script shared by two pages emits once.
 func expandHTMLEntries(fs vfs.FS, roots []string) (*htmlEntries, error) {

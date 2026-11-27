@@ -94,7 +94,7 @@ type Options struct {
 	BaseURL resolve.BaseURLFallback
 	// FS reads sources, assets, and resolver probes; nil uses the OS file system, virtual builds supply their own.
 	FS vfs.FS
-	// Mode selects app or lib layout; it must be set.
+	// Mode selects app or lib layout. It is required for a plain source entry, and defaults to app when an entry is an HTML page.
 	Mode Mode
 	// CacheDir stores content-hashed transpile results relative to CWD through FS; empty disables the cache.
 	CacheDir string
