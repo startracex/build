@@ -32,6 +32,7 @@ func print(src string, org *origin) (string, []mapPoint, error) {
 		src:  src,
 		org:  org,
 		need: semicolonPoints(src, file),
+		drop: droppableSemicolons(src, file),
 		copy: opaqueSpans(src, file),
 	}
 	p.b.Grow(len(src))
@@ -48,8 +49,10 @@ type printer struct {
 	src  string
 	org  *origin
 	need []int    // statement ends that must keep an explicit ;
+	drop []int    // ; tokens a closing brace makes redundant
 	copy []opaque // ranges copied verbatim
 
+	di   int // cursor into drop
 	b    strings.Builder
 	out  []mapPoint
 	line int
@@ -93,6 +96,10 @@ func (p *printer) run() error {
 			ci++
 			continue
 		}
+		if kind == ast.KindSemicolonToken && p.droppable(start) {
+			pos = end
+			continue
+		}
 		p.flush(start)
 		p.emit(start, p.src[start:end])
 		pos = end
@@ -104,6 +111,14 @@ func (p *printer) run() error {
 func (p *printer) verbatim(o opaque) {
 	p.flush(o.start)
 	p.emit(o.start, p.src[o.start:o.end])
+}
+
+// droppable reports a ; token that a closing brace ends anyway. Tokens are scanned in order, so the cursor only moves forward.
+func (p *printer) droppable(at int) bool {
+	for p.di < len(p.drop) && p.drop[p.di] < at {
+		p.di++
+	}
+	return p.di < len(p.drop) && p.drop[p.di] == at
 }
 
 // flush writes the semicolons due before next, skipping any the previous token already supplies.
@@ -150,6 +165,25 @@ func semicolonPoints(src string, file *ast.SourceFile) []int {
 	})
 	sort.Ints(points)
 	return dedupe(points)
+}
+
+// droppableSemicolons lists statement terminators that a following closing brace makes redundant.
+func droppableSemicolons(src string, file *ast.SourceFile) []int {
+	var out []int
+	walk(file.AsNode(), func(n *ast.Node) {
+		if !needsSemicolon(n.Kind) {
+			return
+		}
+		end := n.End()
+		if end <= 0 || end > len(src) || src[end-1] != ';' {
+			return
+		}
+		if nextSignificant(src, end) == '}' {
+			out = append(out, end-1)
+		}
+	})
+	sort.Ints(out)
+	return dedupe(out)
 }
 
 func dedupe(sorted []int) []int {

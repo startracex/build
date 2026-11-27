@@ -18,6 +18,29 @@ func minified(t *testing.T, src string, opts Options) string {
 	return res.Code
 }
 
+// TestPrintDropsRedundantSemicolons pins where a statement terminator can go:
+// a closing brace ends the statement already, but the one at the end of the file stays because output may be concatenated.
+func TestPrintDropsRedundantSemicolons(t *testing.T) {
+	cases := []struct{ src, want string }{
+		{"function f() { a(); }", "function f(){a()}\n"},
+		{"class A { x = 1; }", "class A{x=1}\n"},
+		{"if (a) { b(); } else { c(); }", "if(a){b()}else{c()}\n"},
+		{"try { a(); } catch (e) { b(); }", "try{a()}catch(e){b()}\n"},
+		{"switch (x) { case 1: a(); break; default: b(); }", "switch(x){case 1:a();break;default:b()}\n"},
+		{"{ a(); }", "{a()}\n"},
+		{"do { a(); } while (x);", "do{a()}while(x);\n"},
+		{"a();", "a();\n"},
+		{"for (;;) ;", "for(;;);\n"},
+		// A terminator between two statements is the only thing separating them.
+		{"function f() { return; var x = 1; }", "function f(){return;var x=1}\n"},
+	}
+	for _, tc := range cases {
+		if got := minified(t, tc.src, Options{}); got != tc.want {
+			t.Errorf("print(%q) = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
+
 // TestPrintDropsTrivia pins the token separator rules, which are the only place
 // that can change what a token stream means.
 func TestPrintDropsTrivia(t *testing.T) {
@@ -38,7 +61,7 @@ func TestPrintDropsTrivia(t *testing.T) {
 		{"x = /a b/g ;", "x=/a b/g;\n"},
 		{"export  {  a , b } ;", "export{a,b};\n"},
 		{"class A { x = 1 ; y = 2 }", "class A{x=1;y=2}\n"},
-		{"function f() { return  /a b/g ; }", "function f(){return/a b/g;}\n"},
+		{"function f() { return  /a b/g ; }", "function f(){return/a b/g}\n"},
 		{"x = a  /  b  /  c ;", "x=a/b/c;\n"},
 		{"x = a  ??  b ;", "x=a??b;\n"},
 		{"x = a ?. b ;", "x=a?.b;\n"},
@@ -78,8 +101,8 @@ func TestCompressFoldsAndPrunes(t *testing.T) {
 		{"if (false) { a() }", ""},
 		{"while (true) { a() }", "for(;;){a()}\n"},
 		{"debugger; a();", "a();\n"},
-		{"function f() { return 1; dead(); }", "function f(){return 1;}\n"},
-		{"function f() { return; var x = 1; }", "function f(){return;var x=1;}\n"},
+		{"function f() { return 1; dead(); }", "function f(){return 1}\n"},
+		{"function f() { return; var x = 1; }", "function f(){return;var x=1}\n"},
 		{"a();;b();", "a();b();\n"},
 		{"{ a() }", "a()\n"},
 		{"{ let x = 1 }", "{let x=1}\n"},
@@ -219,33 +242,44 @@ func TestMangleIgnoresJSDocTypes(t *testing.T) {
 export { pick };
 `
 	got := minified(t, src, Options{Mangle: true})
-	if want := "function pick(a,b){return[a,b];}export{pick};\n"; got != want {
+	if want := "function pick(a,b){return[a,b]}export{pick};\n"; got != want {
 		t.Fatalf("mangle(%q) = %q, want %q", src, got, want)
 	}
 }
 
-// TestCompressLoosensConst covers the const-to-let rewrite: it is only allowed
-// where the binding is never assigned, and module scope keeps const.
+// TestCompressLoosensConst covers the const-to-let rewrite. It is not a general rule: `const a = 1;
+// a = 2` throws a TypeError at run time, so a declaration that is written anywhere must keep const,
+// and a `let` there would quietly change what the program does. Module scope keeps const as well.
 func TestCompressLoosensConst(t *testing.T) {
-	cases := []struct{ src, want string }{
-		{"function f(x) { const a = g(x); return () => a; }", "function f(x){let a=g(x);return()=>a;}\n"},
-		{"function f(xs) { for (const v of xs) log(v); }", "function f(xs){for(let v of xs)log(v);}\n"},
-		{"function f(x) { const { a, b } = x; return a + b; }", "function f(x){let{a,b}=x;return a+b;}\n"},
-		{"{ const a = 1; use(a); }", "{let a=1;use(a);}\n"},
-		// A written binding keeps const, and so does the list that declares it.
-		{"function f(x) { const a = g(x); a = 2; return a; }", "function f(x){const a=g(x);a=2;return a;}\n"},
-		{"function f(x) { const a = g(x); a++; return a; }", "function f(x){const a=g(x);a++;return a;}\n"},
-		{"function f(x) { const a = g(x); [a] = [1]; return a; }", "function f(x){const a=g(x);[a]=[1];return a;}\n"},
-		{"function f(x) { const a = g(x); ({ a } = x); return a; }", "function f(x){const a=g(x);({a}=x);return a;}\n"},
-		{"function f(xs) { for (const v of xs) { v = 1; } }", "function f(xs){for(const v of xs){v=1;}}\n"},
-		{"function f(x) { const a = g(x), b = g(x); b = 1; return [a, b]; }", "function f(x){const a=g(x),b=g(x);b=1;return[a,b];}\n"},
-		// Module scope is what the file publishes, so it keeps the longer keyword.
-		{"const a = 1; export { a };", "const a=1;export{a};\n"},
-		{"const a = g(); export function h() { return () => a; }", "const a=g();export function h(){return()=>a;}\n"},
+	loosened := []struct{ src, want string }{
+		{"function f(x) { const a = g(x); return () => a; }", "function f(x){let a=g(x);return()=>a}\n"},
+		{"function f(xs) { for (const v of xs) log(v); }", "function f(xs){for(let v of xs)log(v)}\n"},
+		{"function f(x) { const { a, b } = x; return a + b; }", "function f(x){let{a,b}=x;return a+b}\n"},
+		{"{ const a = 1; use(a); }", "{let a=1;use(a)}\n"},
 	}
-	for _, tc := range cases {
+	for _, tc := range loosened {
 		if got := minified(t, tc.src, Options{Compress: true}); got != tc.want {
 			t.Errorf("compress(%q) = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+
+	kept := []struct{ src, want, why string }{
+		{"function f(x) { const a = g(x); a = 2; return a; }", "function f(x){const a=g(x);a=2;return a}\n", "assignment"},
+		{"function f(x) { const a = g(x); a++; return a; }", "function f(x){const a=g(x);a++;return a}\n", "increment"},
+		{"function f(x) { const a = g(x); [a] = [1]; return a; }", "function f(x){const a=g(x);[a]=[1];return a}\n", "destructuring assignment"},
+		{"function f(x) { const a = g(x); ({ a } = x); return a; }", "function f(x){const a=g(x);({a}=x);return a}\n", "object destructuring assignment"},
+		{"function f(xs) { for (const v of xs) { v = 1; } }", "function f(xs){for(const v of xs){v=1}}\n", "for-of binding written in the body"},
+		{"function f(x) { const a = g(x); return () => { a = 1; }; }", "function f(x){const a=g(x);return()=>{a=1}}\n", "assignment inside a closure"},
+		{"function f(x) { const a = g(x); return () => a++; }", "function f(x){const a=g(x);return()=>a++}\n", "increment inside a closure"},
+		// The keyword belongs to the list, so one written binding keeps every binding in it on const.
+		{"function f(x) { const a = g(x), b = g(x); b = 1; return [a, b]; }", "function f(x){const a=g(x),b=g(x);b=1;return[a,b]}\n", "sibling in the same declaration list"},
+		// Module scope is what the file publishes, so it keeps the longer keyword.
+		{"const a = 1; export { a };", "const a=1;export{a};\n", "module scope"},
+		{"const a = g(); export function h() { return () => a; }", "const a=g();export function h(){return()=>a}\n", "module scope read from a closure"},
+	}
+	for _, tc := range kept {
+		if got := minified(t, tc.src, Options{Compress: true}); got != tc.want {
+			t.Errorf("compress(%q) = %q, want %q (%s keeps const)", tc.src, got, tc.want, tc.why)
 		}
 	}
 }
