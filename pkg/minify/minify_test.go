@@ -224,6 +224,32 @@ export { pick };
 	}
 }
 
+// TestCompressLoosensConst covers the const-to-let rewrite: it is only allowed
+// where the binding is never assigned, and module scope keeps const.
+func TestCompressLoosensConst(t *testing.T) {
+	cases := []struct{ src, want string }{
+		{"function f(x) { const a = g(x); return () => a; }", "function f(x){let a=g(x);return()=>a;}\n"},
+		{"function f(xs) { for (const v of xs) log(v); }", "function f(xs){for(let v of xs)log(v);}\n"},
+		{"function f(x) { const { a, b } = x; return a + b; }", "function f(x){let{a,b}=x;return a+b;}\n"},
+		{"{ const a = 1; use(a); }", "{let a=1;use(a);}\n"},
+		// A written binding keeps const, and so does the list that declares it.
+		{"function f(x) { const a = g(x); a = 2; return a; }", "function f(x){const a=g(x);a=2;return a;}\n"},
+		{"function f(x) { const a = g(x); a++; return a; }", "function f(x){const a=g(x);a++;return a;}\n"},
+		{"function f(x) { const a = g(x); [a] = [1]; return a; }", "function f(x){const a=g(x);[a]=[1];return a;}\n"},
+		{"function f(x) { const a = g(x); ({ a } = x); return a; }", "function f(x){const a=g(x);({a}=x);return a;}\n"},
+		{"function f(xs) { for (const v of xs) { v = 1; } }", "function f(xs){for(const v of xs){v=1;}}\n"},
+		{"function f(x) { const a = g(x), b = g(x); b = 1; return [a, b]; }", "function f(x){const a=g(x),b=g(x);b=1;return[a,b];}\n"},
+		// Module scope is what the file publishes, so it keeps the longer keyword.
+		{"const a = 1; export { a };", "const a=1;export{a};\n"},
+		{"const a = g(); export function h() { return () => a; }", "const a=g();export function h(){return()=>a;}\n"},
+	}
+	for _, tc := range cases {
+		if got := minified(t, tc.src, Options{Compress: true}); got != tc.want {
+			t.Errorf("compress(%q) = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+}
+
 func TestMinifyIsIdempotent(t *testing.T) {
 	src := `const a = 1 + 2; if (a) { log(a) } else { log(0) }
 function f(x) { const y = x * 2; return y }
@@ -554,6 +580,28 @@ log.push(await pending);
 log.push(await new Promise((resolve) => resolve("nested")));
 console.log(log.join(","));
 `,
+	// Const declarations a closure captures are the case a const-to-let rewrite can
+	// get wrong: the binding must stay per-iteration and must never be reassigned.
+	"constClosures": `
+function counter(start) {
+  const base = start * 2;
+  const make = () => base + 1;
+  return [make(), make()];
+}
+console.log(counter(3).join(","));
+function keep(values) {
+  const out = [];
+  for (const value of values) out.push(() => value);
+  return out.map((read) => read()).join("");
+}
+console.log(keep([1, 2, 3]));
+function tighten(input) {
+  const total = input.length;
+  return () => total;
+}
+console.log(tighten("abcd")());
+`,
+
 	"patterns": `
 const log = [];
 const defaults = { stack: "s", mimes: "m" };

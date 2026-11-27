@@ -28,6 +28,8 @@ type binding struct {
 	refs    []occurrence
 	fixed   bool
 	newName string
+	// written marks a binding an assignment or ++/-- targets, so const must stay const.
+	written bool
 }
 
 type scope struct {
@@ -50,6 +52,7 @@ type reference struct {
 	form  renameForm
 	name  string
 	scope *scope
+	write bool
 }
 
 type analyzer struct {
@@ -336,12 +339,51 @@ func (a *analyzer) bind(name *ast.Node, s *scope, fixed bool) {
 	a.bindings = append(a.bindings, b)
 }
 
-// reference records an identifier read, unless it names a property, a label, or a binding already declared.
+// reference records an identifier use, unless it names a property, a label, or a binding already declared.
 func (a *analyzer) reference(n *ast.Node) {
 	if a.declared[n] || namePosition(n) || !hasRange(n) {
 		return
 	}
-	a.refs = append(a.refs, reference{node: n, form: formOf(n), name: n.Text(), scope: a.current()})
+	a.refs = append(a.refs, reference{
+		node:  n,
+		form:  formOf(n),
+		name:  n.Text(),
+		scope: a.current(),
+		write: writeTarget(n),
+	})
+}
+
+// writeTarget reports whether n is assigned rather than read: the left side of an
+// assignment, a ++/-- operand, or a name inside a destructuring target.
+func writeTarget(n *ast.Node) bool {
+	for cur := n; cur.Parent != nil; {
+		parent := cur.Parent
+		switch parent.Kind {
+		case ast.KindParenthesizedExpression,
+			ast.KindArrayLiteralExpression, ast.KindObjectLiteralExpression,
+			ast.KindSpreadElement, ast.KindSpreadAssignment,
+			ast.KindShorthandPropertyAssignment:
+			// A destructuring target wraps the name in literals; keep climbing.
+			cur = parent
+			continue
+		case ast.KindBinaryExpression:
+			binary := parent.AsBinaryExpression()
+			return binary.Left == cur && binary.OperatorToken != nil &&
+				ast.IsAssignmentOperator(binary.OperatorToken.Kind)
+		case ast.KindPrefixUnaryExpression:
+			return isIncDec(parent.AsPrefixUnaryExpression().Operator)
+		case ast.KindPostfixUnaryExpression:
+			return isIncDec(parent.AsPostfixUnaryExpression().Operator)
+		case ast.KindForInStatement, ast.KindForOfStatement:
+			return parent.AsForInOrOfStatement().Initializer == cur
+		}
+		return false
+	}
+	return false
+}
+
+func isIncDec(operator ast.Kind) bool {
+	return operator == ast.KindPlusPlusToken || operator == ast.KindMinusMinusToken
 }
 
 // hasRange rejects nodes the parser synthesized without a source position, such as
@@ -433,6 +475,7 @@ func (a *analyzer) resolve() {
 			continue
 		}
 		b.refs = append(b.refs, occurrence{node: ref.node, form: ref.form})
+		b.written = b.written || ref.write
 	}
 	for _, ref := range a.exports {
 		if b := lookup(ref.scope, ref.name); b != nil {

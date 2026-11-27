@@ -53,6 +53,19 @@ func Minify(src string, opts Options) (Result, error) {
 	var stages []stage
 	cur := body
 	if opts.Compress {
+		// Loosening first lets a const join a let run when the passes merge declarations.
+		edits, err := loosenConsts(cur)
+		if err != nil {
+			return Result{}, err
+		}
+		if len(edits) > 0 {
+			next, err := applyStage(cur, edits)
+			if err != nil {
+				return Result{}, err
+			}
+			stages = append(stages, stage{source: cur, edits: edits})
+			cur = next
+		}
 		for range maxCompressPasses {
 			edits, err := compress(cur)
 			if err != nil {
