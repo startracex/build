@@ -38,7 +38,7 @@ func rewriteRelativeSpecifiers(src, fromAbs string, b *bundler, typescript bool)
 	if file.Statements == nil {
 		return src, nil
 	}
-	var edits []edit
+	var edits []sourcemap.Edit
 	for _, stmt := range file.Statements.Nodes {
 		for _, specNode := range specifierNodes(stmt) {
 			spec := specifierText(specNode)
@@ -53,10 +53,10 @@ func rewriteRelativeSpecifiers(src, fromAbs string, b *bundler, typescript bool)
 				continue
 			}
 			next := b.outputSpecifier(fromAbs, resolved)
-			edits = append(edits, edit{
-				start: jsedit.TokenStart(src, specNode),
-				end:   specNode.End(),
-				text:  quoteJS(next),
+			edits = append(edits, sourcemap.Edit{
+				Start: jsedit.TokenStart(src, specNode),
+				End:   specNode.End(),
+				Text:  quoteJS(next),
 			})
 		}
 		jsedit.WalkImportCalls(stmt, func(arg *ast.Node) {
@@ -68,10 +68,10 @@ func rewriteRelativeSpecifiers(src, fromAbs string, b *bundler, typescript bool)
 			if err != nil || external || (typescript && !b.rewriteDeclarationSpecifier(resolved)) {
 				return
 			}
-			edits = append(edits, edit{
-				start: jsedit.TokenStart(src, arg),
-				end:   arg.End(),
-				text:  quoteJS(b.outputSpecifier(fromAbs, resolved)),
+			edits = append(edits, sourcemap.Edit{
+				Start: jsedit.TokenStart(src, arg),
+				End:   arg.End(),
+				Text:  quoteJS(b.outputSpecifier(fromAbs, resolved)),
 			})
 		})
 		jsedit.WalkRequires(stmt, func(arg *ast.Node) {
@@ -83,21 +83,17 @@ func rewriteRelativeSpecifiers(src, fromAbs string, b *bundler, typescript bool)
 			if err != nil || external || (typescript && !b.rewriteDeclarationSpecifier(resolved)) {
 				return
 			}
-			edits = append(edits, edit{
-				start: jsedit.TokenStart(src, arg),
-				end:   arg.End(),
-				text:  quoteJS(b.outputSpecifier(fromAbs, resolved)),
+			edits = append(edits, sourcemap.Edit{
+				Start: jsedit.TokenStart(src, arg),
+				End:   arg.End(),
+				Text:  quoteJS(b.outputSpecifier(fromAbs, resolved)),
 			})
 		})
 	}
 	if len(edits) == 0 {
 		return src, nil
 	}
-	js := make([]sourcemap.Edit, len(edits))
-	for i, e := range edits {
-		js[i] = sourcemap.Edit{Start: e.start, End: e.end, Text: e.text}
-	}
-	return sourcemap.ApplyEdits(src, js)
+	return sourcemap.ApplyEdits(src, edits)
 }
 
 func specifierNodes(stmt *ast.Node) []*ast.Node {
