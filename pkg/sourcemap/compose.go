@@ -1,8 +1,6 @@
 package sourcemap
 
 import (
-	"encoding/json/v2"
-	"sort"
 	"strings"
 
 	"github.com/startracex/tsgo/pkg/vfs"
@@ -26,31 +24,35 @@ func Compose(outer, inner *Map, fallbackContent string) *Map {
 	if outMap == nil || inMap == nil {
 		return inner
 	}
-	maxLine := -1
-	for line := range inMap.segs {
-		if line > maxLine {
-			maxLine = line
-		}
+	total := 0
+	for _, segs := range inMap.segs {
+		total += len(segs)
 	}
-	var points []mapPointCol
+	points := make([]mapPointCol, 0, total)
 	var sources []string
 	var contents []string
-	sourceIndex := map[int]int{}
-	for line := 0; line <= maxLine; line++ {
-		segs := append([]seg(nil), inMap.segs[line]...)
-		sort.Slice(segs, func(i, j int) bool { return segs[i].genCol < segs[j].genCol })
+	mapped := 0
+	// outerSource maps an outer source index to the composed index, or -1 when unused.
+	outerSource := make([]int, len(outMap.sources))
+	for i := range outerSource {
+		outerSource[i] = -1
+	}
+	for line, segs := range inMap.segs {
 		for _, s := range segs {
 			if s.srcIdx < 0 || s.srcIdx >= len(inMap.sources) {
+				points = append(points, mapPointCol{genLine: line, genCol: s.genCol, source: -1})
 				continue
 			}
 			orig, ok := lookupSegment(outMap, s.srcLine, s.srcCol)
 			if !ok || orig.srcIdx < 0 || orig.srcIdx >= len(outMap.sources) {
+				// Mark the position generated-only rather than letting a later segment claim it.
+				points = append(points, mapPointCol{genLine: line, genCol: s.genCol, source: -1})
 				continue
 			}
-			out, seen := sourceIndex[orig.srcIdx]
-			if !seen {
+			out := outerSource[orig.srcIdx]
+			if out < 0 {
 				out = len(sources)
-				sourceIndex[orig.srcIdx] = out
+				outerSource[orig.srcIdx] = out
 				sources = append(sources, outMap.sources[orig.srcIdx])
 				contents = append(contents, outMap.content[orig.srcIdx])
 			}
@@ -59,24 +61,32 @@ func Compose(outer, inner *Map, fallbackContent string) *Map {
 				genCol:  s.genCol,
 				source:  out,
 				srcLine: orig.srcLine,
-				srcCol:  orig.srcCol + s.srcCol - orig.genCol,
+				// Carry the inner column offset into the outer segment. A plugin map that
+				// disagrees with the transpile map can push this below zero, which no
+				// consumer accepts, so it is clamped.
+				srcCol: max(orig.srcCol+s.srcCol-orig.genCol, 0),
 			})
+			mapped++
 		}
 	}
-	if len(points) == 0 {
+	if mapped == 0 {
 		return inner
-	}
-	content := make([]*string, len(contents))
-	for i := range contents {
-		text := contents[i]
-		content[i] = &text
 	}
 	raw := map[string]any{
 		"version":        3,
-		"sources":        sources,
+		"sources":        nonNil(sources),
 		"names":          []string{},
 		"mappings":       encodeMappingsCol(points),
-		"sourcesContent": content,
+		"sourcesContent": contents,
+	}
+	if file := inMap.file; file != "" {
+		raw["file"] = file
+	} else if outMap.file != "" {
+		raw["file"] = outMap.file
+	}
+	// The composed sources are the outer map's sources, so its sourceRoot still applies.
+	if outMap.sourceRoot != "" {
+		raw["sourceRoot"] = outMap.sourceRoot
 	}
 	buf, err := marshalMap(raw)
 	if err != nil {
@@ -86,40 +96,61 @@ func Compose(outer, inner *Map, fallbackContent string) *Map {
 }
 
 // lookupSegment returns the outer segment covering line:col: the last one starting at or before the column.
+// Segments are decoded in column order, so a binary search avoids sorting a copy per lookup.
 func lookupSegment(m *decodedMap, line, col int) (seg, bool) {
-	segs := append([]seg(nil), m.segs[line]...)
-	if len(segs) == 0 {
+	if m == nil || line < 0 || line >= len(m.segs) {
 		return seg{}, false
 	}
-	sort.Slice(segs, func(i, j int) bool { return segs[i].genCol < segs[j].genCol })
-	var best seg
-	found := false
-	for _, s := range segs {
-		if s.genCol > col {
-			break
-		}
-		best, found = s, true
+	segs := m.segs[line]
+	if len(segs) == 0 || segs[0].genCol > col {
+		return seg{}, false
 	}
-	return best, found
+	lo, hi := 0, len(segs)-1
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if segs[mid].genCol <= col {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return segs[lo], true
 }
 
 // ComposeLinked builds a linked-output source map from per-module maps and "// path" section markers.
 // Generated columns map to original columns when a transpile map exists, otherwise by line identity.
 // A nil fs reads source contents from the OS file system.
 func ComposeLinked(fs vfs.FS, js, fileName string, modules []ModuleMap) *Map {
-	byDisplay := map[string]ModuleMap{}
+	byDisplay := make(map[string]ModuleMap, len(modules)*2)
 	for _, m := range modules {
 		byDisplay[m.Display] = m
 		byDisplay[strings.ReplaceAll(m.Display, "\\", "/")] = m
 	}
 
-	decodedMaps := map[string]*decodedMap{}
+	// Only the current section's map is kept decoded: a bundle can hold hundreds of modules, and their segments are needed for one section at a time.
+	var currentMap *decodedMap
+	// contentCache avoids re-reading a file for every line of a module without an original text.
+	contentCache := map[string]string{}
+	contentKnown := map[string]bool{}
+	loadContent := func(display string) string {
+		if contentKnown[display] {
+			return contentCache[display]
+		}
+		text := ""
+		if m, ok := byDisplay[display]; ok && m.Original != "" {
+			text = m.Original
+		} else {
+			text = readIfExists(fs, display)
+		}
+		contentCache[display] = text
+		contentKnown[display] = true
+		return text
+	}
 
-	lines := strings.Split(js, "\n")
 	var sources []string
 	index := map[string]int{}
 	contents := map[string]string{}
-	var points []mapPointCol
+	points := make([]mapPointCol, 0, strings.Count(js, "\n")+1)
 
 	currentDisplay := ""
 	sectionStart := 0
@@ -129,35 +160,38 @@ func ComposeLinked(fs vfs.FS, js, fileName string, modules []ModuleMap) *Map {
 		if currentDisplay == "" {
 			return
 		}
-		m, ok := byDisplay[currentDisplay]
 		srcName := currentDisplay
-		srcContent := ""
-		if ok {
-			srcContent = m.Original
-			if srcContent == "" {
-				srcContent = readIfExists(fs, currentDisplay)
-			}
-		} else {
-			srcContent = readIfExists(fs, currentDisplay)
-		}
 		si, seen := index[srcName]
 		if !seen {
 			si = len(sources)
 			index[srcName] = si
 			sources = append(sources, srcName)
-			contents[srcName] = srcContent
+			contents[srcName] = loadContent(srcName)
 		}
 		points = append(points, mapPointCol{genLine: genLine, genCol: 0, source: si, srcLine: srcLineInSection, srcCol: 0})
 	}
 
-	for i, line := range lines {
+	// sourceName picks the name a transpile map's source contributes to the bundle map. A map for one module describes that module, so its display path keeps the bundle's sources consistent.
+	sourceName := func(dm *decodedMap, srcIdx int) string {
+		if len(dm.sources) > 1 && srcIdx >= 0 && srcIdx < len(dm.sources) {
+			return dm.sources[srcIdx]
+		}
+		return currentDisplay
+	}
+
+	genLine := 0
+	for line := range strings.SplitSeq(js, "\n") {
+		current := genLine
+		genLine++
 		if name, ok := sourceComment(line); ok {
 			currentDisplay = name
-			sectionStart = i + 1
+			sectionStart = current + 1
 			srcLineInSection = 0
+			// The module's own map stays cached on the Map, so a repeated section reuses it.
+			currentMap = nil
 			if m, ok := byDisplay[name]; ok && !m.JSMap.IsZero() {
-				if decodedMaps[name] == nil {
-					decodedMaps[name] = m.JSMap.decode(m.Original)
+				if dm := m.JSMap.decode(m.Original); dm != nil && hasSegments(dm) {
+					currentMap = dm
 				}
 			}
 			continue
@@ -165,56 +199,51 @@ func ComposeLinked(fs vfs.FS, js, fileName string, modules []ModuleMap) *Map {
 		if currentDisplay == "" {
 			continue
 		}
-		if dm := decodedMaps[currentDisplay]; dm != nil {
+		if currentMap != nil {
 			// Map the generated line relative to the section using the transpile map's gen lines.
-			rel := max(i-sectionStart, 0)
-			if segs := dm.segs[rel]; len(segs) > 0 {
-				for _, s := range segs {
-					srcName := currentDisplay
-					if s.srcIdx >= 0 && s.srcIdx < len(dm.sources) {
-						srcName = dm.sources[s.srcIdx]
-					}
-					srcContent := contents[srcName]
-					if srcContent == "" {
-						if s.srcIdx >= 0 && s.srcIdx < len(dm.content) {
-							srcContent = dm.content[s.srcIdx]
+			rel := current - sectionStart
+			if rel >= 0 && rel < len(currentMap.segs) && len(currentMap.segs[rel]) > 0 {
+				for _, s := range currentMap.segs[rel] {
+					srcName := sourceName(currentMap, s.srcIdx)
+					srcContent, cached := contents[srcName]
+					if !cached {
+						if s.srcIdx >= 0 && s.srcIdx < len(currentMap.content) && len(currentMap.sources) > 1 {
+							srcContent = currentMap.content[s.srcIdx]
 						}
 						if srcContent == "" {
-							if m, ok := byDisplay[currentDisplay]; ok {
-								srcContent = m.Original
-							}
+							srcContent = loadContent(currentDisplay)
 						}
+						contents[srcName] = srcContent
 					}
 					si, seen := index[srcName]
 					if !seen {
 						si = len(sources)
 						index[srcName] = si
 						sources = append(sources, srcName)
-						contents[srcName] = srcContent
 					}
 					points = append(points, mapPointCol{
-						genLine: i, genCol: s.genCol, source: si, srcLine: s.srcLine, srcCol: s.srcCol,
+						genLine: current, genCol: s.genCol, source: si, srcLine: s.srcLine, srcCol: s.srcCol,
 					})
 				}
 				srcLineInSection++
 				continue
 			}
+			// A line the module's map does not cover is generated code, not a source line.
+			points = append(points, mapPointCol{genLine: current, genCol: 0, source: -1})
+			continue
 		}
-		flushIdentity(i)
-		if _, isComment := sourceComment(line); !isComment {
-			srcLineInSection++
-		}
+		flushIdentity(current)
+		srcLineInSection++
 	}
 
-	content := make([]*string, len(sources))
+	content := make([]string, len(sources))
 	for i, name := range sources {
-		text := contents[name]
-		content[i] = &text
+		content[i] = contents[name]
 	}
 	raw := map[string]any{
 		"version":        3,
 		"file":           fileName,
-		"sources":        sources,
+		"sources":        nonNil(sources),
 		"names":          []string{},
 		"mappings":       encodeMappingsCol(points),
 		"sourcesContent": content,
@@ -222,181 +251,6 @@ func ComposeLinked(fs vfs.FS, js, fileName string, modules []ModuleMap) *Map {
 	buf, err := marshalMap(raw)
 	if err != nil {
 		return newMap("{}")
-	}
-	return newMap(string(buf))
-}
-
-type decodedMap struct {
-	segs    map[int][]seg
-	content []string
-	sources []string
-}
-
-type seg struct {
-	genCol, srcIdx, srcLine, srcCol int
-}
-
-type mapPointCol struct {
-	genLine, genCol, source, srcLine, srcCol int
-}
-
-func decodeMap(mapJSON, fallbackContent string) *decodedMap {
-	var raw struct {
-		Sources        []string `json:"sources"`
-		SourcesContent []string `json:"sourcesContent"`
-		Mappings       string   `json:"mappings"`
-	}
-	if json.Unmarshal([]byte(mapJSON), &raw) != nil {
-		return nil
-	}
-	d := &decodedMap{sources: raw.Sources, segs: map[int][]seg{}}
-	d.content = make([]string, len(raw.Sources))
-	for i := range raw.Sources {
-		if i < len(raw.SourcesContent) {
-			d.content[i] = raw.SourcesContent[i]
-		}
-		if d.content[i] == "" {
-			d.content[i] = fallbackContent
-		}
-	}
-	lines := strings.Split(raw.Mappings, ";")
-	srcIdx, srcLine, srcCol := 0, 0, 0
-	for genLine, line := range lines {
-		if line == "" {
-			continue
-		}
-		genCol := 0
-		for part := range strings.SplitSeq(line, ",") {
-			vals, n := decodeVLQs(part)
-			if n < 1 {
-				continue
-			}
-			genCol += vals[0]
-			s := seg{genCol: genCol, srcIdx: -1}
-			if n >= 4 {
-				srcIdx += vals[1]
-				srcLine += vals[2]
-				srcCol += vals[3]
-				s.srcIdx = srcIdx
-				s.srcLine = srcLine
-				s.srcCol = srcCol
-			}
-			d.segs[genLine] = append(d.segs[genLine], s)
-		}
-	}
-	return d
-}
-
-func decodeVLQs(s string) ([]int, int) {
-	const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	var index [128]int
-	for i := range index {
-		index[i] = -1
-	}
-	for i, c := range chars {
-		index[c] = i
-	}
-	var out []int
-	i := 0
-	for i < len(s) {
-		var value, shift int
-		for {
-			if i >= len(s) {
-				return out, len(out)
-			}
-			digit := -1
-			if s[i] < 128 {
-				digit = index[s[i]]
-			}
-			i++
-			if digit < 0 {
-				break
-			}
-			value |= (digit & 31) << shift
-			shift += 5
-			if digit&32 == 0 {
-				break
-			}
-		}
-		// Base64 VLQ stores the sign in the low bit: an odd value is negative.
-		if value&1 != 0 {
-			out = append(out, -(value >> 1))
-		} else {
-			out = append(out, value>>1)
-		}
-	}
-	return out, len(out)
-}
-
-func encodeMappingsCol(points []mapPointCol) string {
-	var b strings.Builder
-	lastSrc, lastLine, lastCol, lastGenCol := 0, 0, 0, 0
-	line := 0
-	first := true
-	for _, p := range points {
-		for line < p.genLine {
-			b.WriteByte(';')
-			line++
-			first = true
-			lastGenCol = 0
-		}
-		if !first {
-			b.WriteByte(',')
-		}
-		first = false
-		b.WriteString(vlq(p.genCol - lastGenCol))
-		b.WriteString(vlq(p.source - lastSrc))
-		b.WriteString(vlq(p.srcLine - lastLine))
-		b.WriteString(vlq(p.srcCol - lastCol))
-		lastGenCol = p.genCol
-		lastSrc = p.source
-		lastLine = p.srcLine
-		lastCol = p.srcCol
-	}
-	return b.String()
-}
-
-// OffsetLines shifts every generated line in a source map by n (e.g. wrap preamble).
-func OffsetLines(m *Map, n int) *Map {
-	if n == 0 || m.IsZero() {
-		return m
-	}
-	var raw map[string]any
-	if json.Unmarshal([]byte(m.JSON()), &raw) != nil {
-		return m
-	}
-	mappings, _ := raw["mappings"].(string)
-	raw["mappings"] = strings.Repeat(";", n) + mappings
-	buf, err := marshalMap(raw)
-	if err != nil {
-		return m
-	}
-	return newMap(string(buf))
-}
-
-// DropLeadingLines removes the first n generated lines from a source map.
-func DropLeadingLines(m *Map, n int) *Map {
-	if n <= 0 || m.IsZero() {
-		return m
-	}
-	var raw map[string]any
-	if json.Unmarshal([]byte(m.JSON()), &raw) != nil {
-		return m
-	}
-	mappings, _ := raw["mappings"].(string)
-	points := decodeAllPoints(mappings)
-	var kept []mapPointCol
-	for _, p := range points {
-		if p.genLine < n {
-			continue
-		}
-		p.genLine -= n
-		kept = append(kept, p)
-	}
-	raw["mappings"] = encodeMappingsCol(kept)
-	buf, err := marshalMap(raw)
-	if err != nil {
-		return m
 	}
 	return newMap(string(buf))
 }

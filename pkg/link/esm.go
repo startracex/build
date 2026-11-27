@@ -1686,8 +1686,8 @@ func preserveExports(mods map[string]*esModule, entry *esModule, preserve []stri
 
 // exportName is the exported name in an export-list entry, which is "name" or "binding as name".
 func exportName(item string) string {
-	if i := strings.Index(item, " as "); i >= 0 {
-		return strings.Trim(item[i+4:], `"`)
+	if _, after, ok := strings.Cut(item, " as "); ok {
+		return strings.Trim(after, `"`)
 	}
 	return item
 }

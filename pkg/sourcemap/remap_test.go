@@ -103,9 +103,10 @@ func TestRemapEditsNoEdits(t *testing.T) {
 // TestVLQRoundTrip guards the VLQ decoder's sign bit: every negative delta must decode back to its original value.
 func TestVLQRoundTrip(t *testing.T) {
 	for _, n := range []int{0, 1, -1, 2, -2, 31, -31, 1024, -1024} {
-		values, count := decodeVLQs(vlq(n))
-		if count != 1 || values[0] != n {
-			t.Fatalf("vlq(%d) = %q decodes to %v", n, vlq(n), values)
+		encoded := vlq(n)
+		value, next, ok := decodeVLQ(encoded, 0)
+		if !ok || value != n || next != len(encoded) {
+			t.Fatalf("vlq(%d) = %q decodes to %d (next %d, ok %v)", n, encoded, value, next, ok)
 		}
 	}
 	points := []mapPointCol{
@@ -149,4 +150,24 @@ func mustMappings(t *testing.T, mapText string) string {
 		t.Fatalf("map is not JSON: %v\n%s", err, mapText)
 	}
 	return raw.Mappings
+}
+
+// Source map columns are UTF-16 code units, so a line with non-ASCII text before a mapping must not be treated as a byte offset:
+// doing so drops the point inside an unrelated replacement.
+func TestRemapEditsCountsUTF16Columns(t *testing.T) {
+	src := "var a = \"中文\"; foo();\n"
+	// foo starts at byte 18 but at UTF-16 column 14.
+	m := testMap("out.js", "in.ts", "src", []mapPointCol{
+		{genLine: 0, genCol: 0, source: 0, srcLine: 0, srcCol: 0},
+		{genLine: 0, genCol: 14, source: 0, srcLine: 0, srcCol: 14},
+	})
+	// Replacing the literal (8 bytes, 4 units) with "x" (3 bytes, 3 units) moves foo to column 13.
+	out := RemapEdits(m, src, []jsedit.Edit{{Start: 8, End: 16, Text: `"x"`}})
+	points := decodeAllPoints(mustMappings(t, out.JSON()))
+	if len(points) != 2 {
+		t.Fatalf("points = %+v", points)
+	}
+	if points[1].genCol != 13 {
+		t.Fatalf("point after replacement = %+v, want genCol 13", points[1])
+	}
 }

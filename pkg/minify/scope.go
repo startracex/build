@@ -1,6 +1,8 @@
 package minify
 
 import (
+	"slices"
+
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
@@ -112,9 +114,9 @@ func (a *analyzer) currentOrNil() *scope {
 func (a *analyzer) pop() { a.stack = a.stack[:len(a.stack)-1] }
 
 func (a *analyzer) functionScope() *scope {
-	for i := len(a.stack) - 1; i >= 0; i-- {
-		if a.stack[i].funcScope {
-			return a.stack[i]
+	for _, v := range slices.Backward(a.stack) {
+		if v.funcScope {
+			return v
 		}
 	}
 	return a.current()

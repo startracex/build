@@ -362,7 +362,7 @@ func decodePoints(t *testing.T, raw string) []mapPointCol {
 			continue
 		}
 		genCol := 0
-		for _, part := range strings.Split(line, ",") {
+		for part := range strings.SplitSeq(line, ",") {
 			values, ok := decodeVLQ(part)
 			if !ok || len(values) < 4 {
 				continue
