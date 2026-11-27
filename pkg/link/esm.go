@@ -266,10 +266,15 @@ func (m *esModule) declareImport(stmt *ast.Node) error {
 	}
 	if decl.ImportClause == nil {
 		if external {
-			// A bare external import still runs for its side effects.
+			// A bare import still runs for its side effects. When the target sits in another chunk the
+			// page has to load that chunk, not the package name the source wrote.
+			useSpec := spec
+			if chunkExt != "" {
+				useSpec = chunkExt
+			}
 			key := m.uniqueImportKey("sideEffect")
 			m.imports[key] = &esImport{
-				local: key, spec: spec, external: true, sideEffect: true, used: true,
+				local: key, spec: useSpec, external: true, sideEffect: true, used: true,
 				props: map[string]bool{},
 			}
 			return nil

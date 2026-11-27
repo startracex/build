@@ -66,6 +66,34 @@ func anySourceMap(outputs []OutputOptions, compilerOpts *core.CompilerOptions) b
 	return false
 }
 
+// The patterns a page-anchored app build falls back to, matching Vite's asset layout: entry scripts,
+// split chunks, and assets all land under assets/ with a content hash, and the page rewrites its URLs.
+const (
+	webEntryFileNames = "assets/[name]-[hash].js"
+	webChunkFileNames = "assets/[name]-[hash].js"
+	webAssetFileNames = "assets/[name]-[hash].[ext]"
+)
+
+// applyWebDefaults fills the name patterns a page-anchored app build leaves unset. A page makes the
+// build a website, so its output follows the layout Vite users expect; an explicit pattern still wins,
+// and library output keeps its per-module paths because a library's file names are part of its interface.
+func applyWebDefaults(outs []OutputOptions, mode Mode, hasPages bool) {
+	if !hasPages || mode != ModeApp {
+		return
+	}
+	for i := range outs {
+		if outs[i].EntryFileNames == "" && outs[i].NameTemplate == "" {
+			outs[i].EntryFileNames = webEntryFileNames
+		}
+		if outs[i].ChunkFileNames == "" {
+			outs[i].ChunkFileNames = webChunkFileNames
+		}
+		if outs[i].AssetFileNames == "" {
+			outs[i].AssetFileNames = webAssetFileNames
+		}
+	}
+}
+
 func (o Options) normalizedOutputs() ([]OutputOptions, error) {
 	outs := append([]OutputOptions(nil), o.Outputs...)
 	if len(outs) == 0 {

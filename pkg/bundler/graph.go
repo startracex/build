@@ -131,6 +131,8 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 	if err := validateBuildOutputs(outputs, outMode, roots); err != nil {
 		return nil, nil, err
 	}
+	// A page anchors a website, so its output takes the asset layout instead of mirroring source paths.
+	applyWebDefaults(outputs, outMode, len(entries.pages) > 0)
 	entry := roots[0]
 	resolution := core.ModuleKindESNext
 	if loadFormat == FormatCJS {
@@ -155,6 +157,7 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 		compilerOpts: compilerOpts,
 		cache:        transpileCache,
 		pages:        entries.pages,
+		entryCSS:     map[string]map[string]string{},
 	}
 	if b.cache != nil {
 		// Transform settings are fixed per build, so fingerprint them once.

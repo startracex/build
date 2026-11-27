@@ -29,6 +29,19 @@ func htmlProject(t *testing.T, files map[string]string) string {
 	return dir
 }
 
+// assetOut returns the base name and text of the first output whose base name starts with prefix.
+// Page builds hash their file names, so a test cannot spell an output name out in advance.
+func assetOut(t *testing.T, result *Result, prefix string) (string, string) {
+	t.Helper()
+	for _, file := range result.Files {
+		if name := filepath.Base(file.Path); strings.HasPrefix(name, prefix) {
+			return name, file.Data
+		}
+	}
+	t.Fatalf("no output starting with %q: %v", prefix, pathsOf(result.Files))
+	return "", ""
+}
+
 func TestHTMLEntryBuildsScriptsAndCopiesStyles(t *testing.T) {
 	dir := htmlProject(t, map[string]string{
 		"index.html": `<!doctype html><html><body><div id="app"></div><script type="module" src="./main.ts"></script><link rel="stylesheet" href="./style.css"></body></html>`,
@@ -101,13 +114,13 @@ func TestHTMLEntryExtractsInlineModule(t *testing.T) {
 	}
 	files := pageFiles(t, result)
 	page := files["index.html"]
-	if !strings.Contains(page, `src="./index.0.js"`) {
+	if !strings.Contains(page, `src="./assets/index.0-`) {
 		t.Fatalf("inline module not extracted:\n%s", page)
 	}
 	if strings.Contains(page, "document.title") {
 		t.Fatalf("inline body kept beside the new src:\n%s", page)
 	}
-	if js := files["index.0.js"]; !strings.Contains(js, "inline") {
+	if _, js := assetOut(t, result, "index.0-"); !strings.Contains(js, "inline") {
 		t.Fatalf("inline module not bundled:\n%s", js)
 	}
 }
@@ -131,15 +144,20 @@ func TestHTMLEntrySharesScriptsAndStyles(t *testing.T) {
 	}
 	counts := map[string]int{}
 	for _, file := range result.Files {
-		counts[filepath.Base(file.Path)]++
+		name := filepath.Base(file.Path)
+		for _, prefix := range []string{"main-", "style-", "a.html", "b.html"} {
+			if strings.HasPrefix(name, prefix) {
+				counts[prefix]++
+			}
+		}
 	}
-	for _, name := range []string{"main.js", "style.css", "a.html", "b.html"} {
-		if counts[name] != 1 {
-			t.Fatalf("%s emitted %d times: %v", name, counts[name], pathsOf(result.Files))
+	for _, prefix := range []string{"main-", "style-", "a.html", "b.html"} {
+		if counts[prefix] != 1 {
+			t.Fatalf("%s emitted %d times: %v", prefix, counts[prefix], pathsOf(result.Files))
 		}
 	}
 	for _, name := range []string{"a.html", "b.html"} {
-		if page := pageFiles(t, result)[name]; !strings.Contains(page, `src="./main.js"`) {
+		if page := pageFiles(t, result)[name]; !strings.Contains(page, `src="./assets/main-`) {
 			t.Fatalf("%s does not point at the shared script:\n%s", name, page)
 		}
 	}
@@ -302,7 +320,8 @@ func TestHTMLEntryPreservesSourceBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := strings.Replace(page, "./main.ts", "./main.js", 1)
+	js, _ := assetOut(t, result, "main-")
+	want := strings.Replace(page, "./main.ts", "./assets/"+js, 1)
 	if got := pageFiles(t, result)["index.html"]; got != want {
 		t.Fatalf("page not preserved:/n got %q\nwant %q", got, want)
 	}
@@ -380,7 +399,153 @@ func TestHTMLEntrySharesAssetsWithModules(t *testing.T) {
 	if emitted == "" {
 		t.Fatalf("asset not emitted: %v", pathsOf(result.Files))
 	}
-	if !strings.Contains(files["index.html"], "./"+emitted) || !strings.Contains(files["main.js"], "./"+emitted) {
-		t.Fatalf("page and module disagree on %s:/n%s/n%s", emitted, files["index.html"], files["main.js"])
+	_, js := assetOut(t, result, "main-")
+	if !strings.Contains(files["index.html"], "./assets/"+emitted) || !strings.Contains(js, "./assets/"+emitted) {
+		t.Fatalf("page and module disagree on %s:/n%s/n%s", emitted, files["index.html"], js)
 	}
+}
+
+// TestHTMLEntryUsesAssetLayout checks the Vite layout a page build defaults to: scripts, chunks, and
+// assets under assets/ with a content hash, pages keeping their own directory, and no source mirror.
+func TestHTMLEntryUsesAssetLayout(t *testing.T) {
+	dir := htmlProject(t, map[string]string{
+		"index.html":       `<html><body><img src="./logo.png"><script type="module" src="./src/main.ts"></script></body></html>`,
+		"pages/about.html": `<html><body><script type="module" src="../src/about.ts"></script></body></html>`,
+		"src/main.ts":      "export const load = () => import(\"./lazy.js\");\n",
+		"src/lazy.ts":      "export const v = 1;\n",
+		"src/about.ts":     "export const about = 1;\n",
+		"logo.png":         "PNG",
+	})
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.html"), filepath.Join(dir, "pages", "about.html")},
+		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range result.Files {
+		if strings.Contains(filepath.ToSlash(file.Path), "/src/") {
+			t.Fatalf("output mirrors the source tree: %v", pathsOf(result.Files))
+		}
+	}
+	index := pageFiles(t, result)["index.html"]
+	if !strings.Contains(index, `src="./assets/main-`) || !strings.Contains(index, `src="./assets/logo-`) {
+		t.Fatalf("index.html does not use assets/:\n%s", index)
+	}
+	about := pageFiles(t, result)["about.html"]
+	if !strings.Contains(about, `src="../assets/about-`) {
+		t.Fatalf("nested page does not climb to assets/:\n%s", about)
+	}
+	if _, ok := assetOut(t, result, "lazy-"); ok == "" {
+		t.Fatal("dynamic import chunk missing")
+	}
+}
+
+// TestHTMLEntryKeepsExplicitPatterns checks that a caller's name pattern wins over the page defaults.
+func TestHTMLEntryKeepsExplicitPatterns(t *testing.T) {
+	dir := htmlProject(t, map[string]string{
+		"index.html": `<html><body><script type="module" src="./main.ts"></script></body></html>`,
+		"main.ts":    "export const v = 1;\n",
+	})
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.html")},
+		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist"), EntryFileNames: "js/[name].js"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page := pageFiles(t, result)["index.html"]; !strings.Contains(page, `src="./js/main.js"`) {
+		t.Fatalf("explicit pattern ignored:\n%s", page)
+	}
+}
+
+// TestHTMLEntryLinksImportedCSS checks that CSS an entry imports reaches the page, since the
+// stylesheet has no tag of its own.
+func TestHTMLEntryLinksImportedCSS(t *testing.T) {
+	dir := htmlProject(t, map[string]string{
+		"index.html": `<html><head><title>t</title></head><body><script type="module" src="./main.ts"></script></body></html>`,
+		"main.ts":    "import \"./style.css\";\nexport const v = 1;\n",
+		"style.css":  "body { color: red; }\n",
+	})
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.html")},
+		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := ""
+	for _, file := range result.Files {
+		if strings.HasSuffix(file.Path, ".css") {
+			css = filepath.Base(file.Path)
+		}
+	}
+	if css == "" {
+		t.Fatalf("stylesheet not emitted: %v", pathsOf(result.Files))
+	}
+	page := pageFiles(t, result)["index.html"]
+	if !strings.Contains(page, `<link rel="stylesheet" href="./assets/`+css+`">`) {
+		t.Fatalf("imported CSS not linked:\n%s", page)
+	}
+	if !strings.Contains(page, "</title><link") {
+		t.Fatalf("link not placed at the end of the head:\n%s", page)
+	}
+}
+
+// TestHTMLEntryIndentsInjectedLink checks that a formatted page keeps its layout when the link goes in.
+func TestHTMLEntryIndentsInjectedLink(t *testing.T) {
+	page := "<html>\n  <head>\n    <title>t</title>\n  </head>\n  <body>\n" +
+		"    <script type=\"module\" src=\"./main.ts\"></script>\n  </body>\n</html>\n"
+	dir := htmlProject(t, map[string]string{
+		"index.html": page,
+		"main.ts":    "import \"./style.css\";\nexport const v = 1;\n",
+		"style.css":  "body { color: red; }\n",
+	})
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.html")},
+		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := pageFiles(t, result)["index.html"]
+	if !strings.Contains(got, "\n  <link rel=\"stylesheet\" href=\"./assets/main-") {
+		t.Fatalf("link not indented with the closing tag:\n%s", got)
+	}
+	if !strings.Contains(got, "css\">\n  </head>") {
+		t.Fatalf("closing head moved:\n%s", got)
+	}
+}
+
+// TestHTMLEntrySingleFileKeepsCSSBesideBundle checks that a single-file page build writes the CSS
+// its script imported into the bundle's own directory, not beside the page.
+func TestHTMLEntrySingleFileKeepsCSSBesideBundle(t *testing.T) {
+	dir := htmlProject(t, map[string]string{
+		"index.html": `<html><head></head><body><script type="module" src="./main.ts"></script></body></html>`,
+		"main.ts":    "import \"./style.css\";\nexport const v = 1;\n",
+		"style.css":  "body { color: red; }\n",
+	})
+	bundle := filepath.Join(dir, "dist", "index.js")
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.html")},
+		Outputs: []OutputOptions{{OutFile: bundle}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range result.Files {
+		if !strings.HasSuffix(file.Path, ".css") {
+			continue
+		}
+		if got := filepath.Dir(file.Path); got != filepath.Join(dir, "dist", "assets") {
+			t.Fatalf("stylesheet written to %s: %v", got, pathsOf(result.Files))
+		}
+		return
+	}
+	t.Fatalf("stylesheet not emitted: %v", pathsOf(result.Files))
 }

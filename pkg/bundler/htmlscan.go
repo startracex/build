@@ -14,6 +14,8 @@ import (
 type htmlScanner struct {
 	z      *html.Tokenizer
 	offset int
+	// headEnd is where </head> starts, or 0 when the page has no explicit head close tag.
+	headEnd int
 }
 
 // newHTMLScanner starts a scan over one page source.
@@ -47,6 +49,7 @@ var rawTextElements = map[string]bool{
 }
 
 // next returns the next start tag, skipping text, comments, declarations, and end tags.
+// It remembers where </head> starts, which is where a stylesheet link the build adds belongs.
 func (s *htmlScanner) next() (htmlTag, bool) {
 	for {
 		tokenType := s.z.Next()
@@ -55,6 +58,12 @@ func (s *htmlScanner) next() (htmlTag, bool) {
 		s.offset += len(raw)
 		if tokenType == html.ErrorToken {
 			return htmlTag{}, false
+		}
+		if tokenType == html.EndTagToken {
+			if s.headEnd == 0 && isEndTag(raw, "head") {
+				s.headEnd = start
+			}
+			continue
 		}
 		if tokenType != html.StartTagToken {
 			continue
@@ -160,6 +169,20 @@ func (t htmlTag) attrValue(name string) string {
 
 func isTagNameByte(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == ':'
+}
+
+// isEndTag reports whether an end tag token names the given element, ignoring case and whitespace.
+// The slash of "</name>" sits where a start tag would put its name, so it is skipped too.
+func isEndTag(raw []byte, name string) bool {
+	i := 1
+	for i < len(raw) && (isSpaceByte(raw[i]) || raw[i] == '/') {
+		i++
+	}
+	j := i
+	for j < len(raw) && isTagNameByte(raw[j]) {
+		j++
+	}
+	return strings.EqualFold(string(raw[i:j]), name)
 }
 
 func isSpaceByte(b byte) bool {

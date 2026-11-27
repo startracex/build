@@ -289,7 +289,7 @@ func (r *Resolver) resolveSpec(importer, spec string, allowModuleField bool) (st
 		return "", false, err
 	}
 	if !resolved {
-		return "", false, fmt.Errorf("cannot resolve %q imported by %s", specPath, importer)
+		return "", false, fmt.Errorf("cannot resolve %q imported by %s%s", specPath, importer, r.missingEntryHint(specPath, importer))
 	}
 	id, err := r.assetResolved(abs, iq)
 	if err != nil {
@@ -515,6 +515,73 @@ func packageSpecifier(spec string) (name, sub string, ok bool) {
 type packageMeta struct {
 	Exports jsontext.Value `json:"exports"`
 	Module  string         `json:"module"`
+	Main    string         `json:"main"`
+}
+
+// entryTarget returns the file a package publishes for its root specifier: the "." export under the
+// import/default conditions, then "module", then "main".
+func (m packageMeta) entryTarget() string {
+	if m.hasExports() {
+		var value any
+		if json.Unmarshal(m.Exports, &value) == nil {
+			if target := exportTarget(value, true); target != "" {
+				return target
+			}
+		}
+	}
+	if m.Module != "" {
+		return m.Module
+	}
+	return m.Main
+}
+
+// exportTarget walks an "exports" value for the root target. root is true only at the top, where a "."
+// key holds the subpath map that would otherwise be mistaken for a condition.
+func exportTarget(value any, root bool) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case []any:
+		for _, item := range v {
+			if target := exportTarget(item, false); target != "" {
+				return target
+			}
+		}
+	case map[string]any:
+		if root {
+			if sub, ok := v["."]; ok {
+				return exportTarget(sub, false)
+			}
+		}
+		for _, condition := range []string{"import", "module", "default", "require"} {
+			if next, ok := v[condition]; ok {
+				return exportTarget(next, false)
+			}
+		}
+	}
+	return ""
+}
+
+// missingEntryHint explains the usual cause of a bare specifier that does not resolve: the package is
+// installed, but the file its exports or main field names is not, as with a workspace package whose
+// build output has not been produced yet.
+func (r *Resolver) missingEntryHint(spec, importer string) string {
+	name, _, ok := packageSpecifier(spec)
+	if !ok {
+		return ""
+	}
+	dir, meta, ok := findPackageMeta(r.fs, importer, name)
+	if !ok {
+		return ""
+	}
+	target := meta.entryTarget()
+	if target == "" {
+		return ""
+	}
+	if _, err := modpath.ReadFile(r.fs, filepath.Join(dir, filepath.FromSlash(target))); err == nil {
+		return ""
+	}
+	return fmt.Sprintf(" (%s publishes %q, which does not exist; build the package first)", name, target)
 }
 
 func (m packageMeta) hasExports() bool {

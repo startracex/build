@@ -370,7 +370,10 @@ type bundler struct {
 	outputPaths map[string]string
 	// pages holds the parsed HTML entries, rendered once every module has an output path.
 	pages []*htmlPage
-	res   *resolve.Resolver
+	// entryCSS maps an output root to the stylesheet emitted for each app entry, so a page can link
+	// the CSS its scripts imported.
+	entryCSS map[string]map[string]string
+	res      *resolve.Resolver
 	// sources maps source paths to rendered output paths.
 	sources map[string]string
 	units   map[string]*unit

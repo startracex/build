@@ -37,7 +37,12 @@ func (b *bundler) emitEntryCSS(result *Result, jsOut, entryAbs string) {
 			Format: string(b.format),
 			Hash:   hash,
 		})
-		cssPath = filepath.Join(b.output.OutDir, filepath.FromSlash(rendered))
+		// A single-file output still owns the directory it writes to, so the pattern is relative to it.
+		outRoot := b.output.OutDir
+		if outRoot == "" && b.output.OutFile != "" {
+			outRoot = filepath.Dir(b.output.OutFile)
+		}
+		cssPath = filepath.Join(outRoot, filepath.FromSlash(rendered))
 	} else {
 		if cssPath == "" {
 			base := filepath.Base(modpath.JavascriptOutputAbs(entryAbs))
@@ -56,6 +61,10 @@ func (b *bundler) emitEntryCSS(result *Result, jsOut, entryAbs string) {
 	for src := range sources {
 		result.Manifest[src] = cssPath
 	}
+	if b.entryCSS[b.output.OutDir] == nil {
+		b.entryCSS[b.output.OutDir] = map[string]string{}
+	}
+	b.entryCSS[b.output.OutDir][modpath.ModuleID(entryAbs)] = cssPath
 }
 
 func (b *bundler) cssForEntry(entryAbs string) (string, map[string]bool) {

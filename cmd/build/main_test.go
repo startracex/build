@@ -706,7 +706,7 @@ func TestCLIHTMLEntrySingleBundle(t *testing.T) {
 	}
 }
 
-// TestCLIHTMLEntryAppDir checks that --mode app bundles each script beside the HTML page.
+// TestCLIHTMLEntryAppDir checks that --mode app bundles each script into the assets directory.
 func TestCLIHTMLEntryAppDir(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
@@ -732,10 +732,24 @@ func TestCLIHTMLEntryAppDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), `src="./src/main.js"`) {
+	if !strings.Contains(string(body), `src="./assets/main-`) {
 		t.Fatalf("script src not rewritten to the entry bundle:\n%s", body)
 	}
-	js, err := os.ReadFile(filepath.Join(out, "src", "main.js"))
+	// The entry is hashed, so read it by prefix instead of spelling its name out.
+	assets, err := os.ReadDir(filepath.Join(out, "assets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := ""
+	for _, asset := range assets {
+		if strings.HasPrefix(asset.Name(), "main-") {
+			entry = asset.Name()
+		}
+	}
+	if entry == "" {
+		t.Fatalf("entry bundle missing from assets/: %v", assets)
+	}
+	js, err := os.ReadFile(filepath.Join(out, "assets", entry))
 	if err != nil {
 		t.Fatal(err)
 	}

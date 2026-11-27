@@ -79,8 +79,9 @@ Without a placeholder, `-o` still requires exactly one entry.
 An `.html` file can be an entry, from the CLI or from `Options.Entries`. The page is scanned for the references the build owns, and the output is that source with **only those URLs replaced**: doctype case, quoting, self-closing tags, indentation, and comments come through byte for byte, the way Vite's `transformIndexHtml` hands back the page it was given.
 
 - `<script src>` pointing at a local source file is bundled as a JavaScript entry. A `src` the build cannot read fails the build instead of leaving a path that will not exist in the output.
-- `<script type="module">` with an inline body is extracted to a virtual module named after the page, so its imports resolve and the tag keeps a `src` (`index.html` yields `index.0.js`).
+- `<script type="module">` with an inline body is extracted to a virtual module named after the page, so its imports resolve and the tag keeps a `src` (`index.html` yields `assets/index.0-xxxxxxxx.js`).
 - `<link rel="stylesheet" href>` is copied to the output. Any other `<link href>`, plus `img[src|srcset]`, `source[src|srcset]`, `video[src|poster]`, `image[href|xlink:href]`, and `use[href|xlink:href]`, is copied as a hashed asset — the same attribute set Vite rewrites.
+- CSS a script imports has no tag of its own, so the build adds `<link rel="stylesheet">` before `</head>`. A page that closes its head on a line of its own keeps that layout; one written as a single line gets the tag straight before the close tag.
 - External URLs, root-relative URLs (`/...`), `data:`/`mailto:` and other schemes, and non-JavaScript `type`s (`importmap`, `application/json`, `text/template`) are left alone. A classic inline `<script>` stays inline, because bundling it would move it out of the page's global scope.
 
 A file that both a module imports and a page references is emitted once, under one name.
@@ -93,10 +94,10 @@ build --outdir dist index.html
 
 The HTML directory is used as the default root for emitted paths, unless `rootDir` is set in `tsconfig.json` or `--root-dir` is passed.
 
-Both layouts accept an HTML entry:
+A page makes the build a website, so app output takes Vite's asset layout: entry scripts, split chunks, and assets all land under `assets/` with a content hash, and the page's URLs are rewritten to match. Pass `--entry-file-names`, `--chunk-file-names`, or `--asset-file-names` to override any of the three.
 
 ```bash
-# one bundle per script, beside the page: dist/index.html + dist/src/app.js
+# one bundle per script, in the asset directory: dist/index.html + dist/assets/app-xxxxxxxx.js
 build --outdir dist --mode app index.html
 # one file per module
 build --outdir dist --mode lib index.html
@@ -187,9 +188,9 @@ The compiler options that change the output are read from `tsconfig.json`. They 
 | --- | --- |
 | `-o`, `--outfile` | Single-file bundle path (repeatable). Supports `[name]`, `[path]`, `[format]`, `[hash]`, and `[hash:N]` placeholders; with a placeholder, several modules emit one file per module. |
 | `--outdir` | Directory for per-module or split output (repeatable). |
-| `--entry-file-names` | Filename pattern for entry files in `--outdir` output: `[name]`, `[path]`, `[ext]`, `[type]`, `[format]`, `[hash]`, `[hash:N]`. Ignored with `--outfile`. |
-| `--chunk-file-names` | Filename pattern for split chunks (dynamic, shared, manual): same placeholders with `[type]` = `chunk`; defaults to the `chunks/` layout. |
-| `--asset-file-names` | Filename pattern for emitted `?url` assets and entry CSS: `[name]`, `[path]`, `[ext]`, `[type]` = `asset`, `[hash]`, `[hash:N]`; defaults to the source-relative path with a content hash. |
+| `--entry-file-names` | Filename pattern for entry files in `--outdir` output: `[name]`, `[path]`, `[ext]`, `[type]`, `[format]`, `[hash]`, `[hash:N]`. Ignored with `--outfile`. Defaults to `assets/[name]-[hash].js` in a page build. |
+| `--chunk-file-names` | Filename pattern for split chunks (dynamic, shared, manual): same placeholders with `[type]` = `chunk`; defaults to the `chunks/` layout, or to `assets/` in a page build. |
+| `--asset-file-names` | Filename pattern for emitted `?url` assets and entry CSS: `[name]`, `[path]`, `[ext]`, `[type]` = `asset`, `[hash]`, `[hash:N]`; defaults to the source-relative path with a content hash, or to `assets/[name]-[hash].[ext]` in a page build. |
 | `-r`, `--root-dir` | Base directory for paths written under the output dir. Defaults to tsconfig `rootDir`, then the common source directory. |
 | arguments | Entry files (including `.html`), directories, or globs. Directories are expanded to supported source files (excluding `node_modules` and `.d.ts`). |
 | `-p`, `--project` | `tsconfig.json` file or directory. |
@@ -217,13 +218,13 @@ The compiler options that change the output are read from `tsconfig.json`. They 
 | --- | --- |
 | `./x.txt?raw` | Default export is the file text. |
 | `./x.png?url` | File copied with content hash in the name; default export is the URL. |
-| `./x.css` | App: CSS modules reachable from an entry are concatenated beside that entry’s JS. Lib: files are copied. |
+| `./x.css` | App: CSS modules reachable from an entry are concatenated into one stylesheet per entry, and a page links it. Lib: files are copied. |
 | Other static assets | Treated like `?url` (hashed). |
 
 ### App multi-entry and splitting
 
 - Single entry + `--outfile`: one linked file (IIFE/UMD need `--global-name`). The `import()` target is inlined into it, since a single file cannot hold chunks.
-- App mode + `--outdir`: one bundle per entry; modules shared by several entries go to `chunks/shared-*.js`, and every `import()` target goes to `chunks/*.js`.
+- App mode + `--outdir`: one bundle per entry; modules shared by several entries go to `chunks/shared-*.js`, and every `import()` target goes to `chunks/*.js`. An HTML entry replaces those defaults with the `assets/` layout described above.
 - Library mode (`--outdir`) leaves bare package imports external by default; `--bundle` emits package files as regular modules instead.
 - `Options.ManualChunks` can force modules into named chunks by path substring.
 - IIFE/UMD: single entry only.

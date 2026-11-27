@@ -19,6 +19,9 @@ type htmlPage struct {
 	path string
 	src  string
 	refs []htmlRef
+	// headEnd is where </head> starts, or 0 when the page closes the head implicitly. A stylesheet
+	// the page's scripts imported is linked there, the way Vite appends the tag it injects.
+	headEnd int
 }
 
 // refKind tells emitPages how to resolve a reference.
@@ -155,6 +158,7 @@ func parseHTMLPage(fs vfs.FS, pagePath string) (*htmlPage, error) {
 			page.refs = append(page.refs, assetRefs(dir, tag)...)
 		}
 	}
+	page.headEnd = scan.headEnd
 	return page, nil
 }
 
@@ -349,6 +353,8 @@ type pageWriter struct {
 // pageEdits resolves every reference on one page to the edits that point it at the output.
 func (w *pageWriter) pageEdits(page *htmlPage, dir string) ([]htmlEdit, error) {
 	var edits []htmlEdit
+	var links []string
+	linked := map[string]bool{}
 	for _, ref := range page.refs {
 		switch ref.kind {
 		case refScript, refInline:
@@ -364,6 +370,11 @@ func (w *pageWriter) pageEdits(page *htmlPage, dir string) ([]htmlEdit, error) {
 					htmlEdit{start: ref.body.start, end: ref.body.end})
 			} else {
 				edits = append(edits, htmlEdit{start: ref.start, end: ref.end, text: escapeAttrValue(url)})
+			}
+			// A stylesheet the entry imported has no tag of its own, so the page has to carry one.
+			if css := w.entryCSS(ref.id); css != "" && !linked[css] {
+				linked[css] = true
+				links = append(links, relativeURL(dir, css))
 			}
 		case refStyle:
 			out, err := w.asset(ref.abs, asset.CSS)
@@ -396,7 +407,31 @@ func (w *pageWriter) pageEdits(page *htmlPage, dir string) ([]htmlEdit, error) {
 			edits = append(edits, htmlEdit{start: ref.start, end: ref.end, text: strings.Join(parts, ", ")})
 		}
 	}
+	edits = append(edits, linkEdits(page, links)...)
 	return edits, nil
+}
+
+// entryCSS returns the stylesheet emitted for an app entry, or "" when its modules import no CSS.
+func (w *pageWriter) entryCSS(id string) string {
+	return w.b.entryCSS[w.b.output.OutDir][id]
+}
+
+// linkEdits puts the stylesheet links before </head>. A page that closes its head on a line of its own
+// keeps that layout, and a page written on one line gets the tags straight before the close tag.
+func linkEdits(page *htmlPage, urls []string) []htmlEdit {
+	if len(urls) == 0 || page.headEnd <= 0 {
+		return nil
+	}
+	var tags strings.Builder
+	for _, url := range urls {
+		tags.WriteString(`<link rel="stylesheet" href="` + escapeAttrValue(url) + `">`)
+	}
+	lineStart := strings.LastIndexByte(page.src[:page.headEnd], '\n') + 1
+	indent := page.src[lineStart:page.headEnd]
+	if strings.TrimLeft(indent, " \t") == "" {
+		return []htmlEdit{{start: lineStart, end: lineStart, text: indent + tags.String() + "\n"}}
+	}
+	return []htmlEdit{{start: page.headEnd, end: page.headEnd, text: tags.String()}}
 }
 
 // asset copies one file the page references and returns its output path, emitting it once.
