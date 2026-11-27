@@ -63,9 +63,7 @@ func (m *esModule) applyCJSStatic(a cjsAnalysis) {
 
 	if a.wholesaleObj && len(a.props) > 0 {
 		for _, p := range a.props {
-			m.locals[p.name] = &esLocal{name: p.name, cjsInit: p.init}
-			m.exports[p.name] = &esExp{name: p.name, local: p.name}
-			m.cjsNamedOrder = append(m.cjsNamedOrder, p.name)
+			m.bindCJSProp(p.name, p.init)
 		}
 		m.locals[cjsExportsLocal] = &esLocal{name: cjsExportsLocal, cjsObjectBundle: true}
 		m.exports["default"] = &esExp{name: "default", local: cjsExportsLocal}
@@ -77,17 +75,50 @@ func (m *esModule) applyCJSStatic(a cjsAnalysis) {
 		m.exports["default"] = &esExp{name: "default", local: cjsExportsLocal}
 	}
 	for _, p := range a.props {
-		if m.locals[p.name] != nil {
-			continue
-		}
-		m.locals[p.name] = &esLocal{name: p.name, cjsInit: p.init}
-		m.exports[p.name] = &esExp{name: p.name, local: p.name}
-		m.cjsNamedOrder = append(m.cjsNamedOrder, p.name)
+		m.bindCJSProp(p.name, p.init)
 	}
 	if a.defaultInit == nil && len(a.props) > 0 {
 		m.locals[cjsExportsLocal] = &esLocal{name: cjsExportsLocal, cjsObjectBundle: true}
 		m.exports["default"] = &esExp{name: "default", local: cjsExportsLocal}
 	}
+}
+
+// bindCJSProp registers one statically analyzed export. A property that just re-exports a module
+// local (const x = 1; module.exports = { x }) binds to that local; any other name that is already
+// taken gets a unique key, so the emitted declaration never collides with the module's own locals.
+func (m *esModule) bindCJSProp(name string, init *ast.Node) {
+	if exp := m.exports[name]; exp != nil && exp.local != "" {
+		if loc := m.locals[exp.local]; loc != nil && loc.cjsInit != nil && loc.cjsExportName == name {
+			// A repeated assignment wins over the earlier initializer.
+			loc.cjsInit = init
+			return
+		}
+		return
+	}
+	if loc := m.locals[name]; loc != nil && loc.stmt != nil {
+		if init != nil && init.Kind == ast.KindIdentifier && init.Text() == name {
+			m.exports[name] = &esExp{name: name, local: name}
+			m.cjsNamedOrder = append(m.cjsNamedOrder, name)
+			return
+		}
+		key := m.uniqueLocalKey(name)
+		m.locals[key] = &esLocal{name: key, cjsInit: init, cjsExportName: name}
+		m.exports[name] = &esExp{name: name, local: key}
+		m.cjsNamedOrder = append(m.cjsNamedOrder, key)
+		return
+	}
+	m.locals[name] = &esLocal{name: name, cjsInit: init, cjsExportName: name}
+	m.exports[name] = &esExp{name: name, local: name}
+	m.cjsNamedOrder = append(m.cjsNamedOrder, name)
+}
+
+// uniqueLocalKey returns base, suffixed until it cannot collide with a module local or import.
+func (m *esModule) uniqueLocalKey(base string) string {
+	key := base
+	for m.locals[key] != nil || m.imports[key] != nil {
+		key += "$"
+	}
+	return key
 }
 
 func (m *esModule) applyCJSDynamic() {
@@ -99,14 +130,15 @@ func (m *esModule) applyCJSDynamic() {
 }
 
 func (m *esModule) ensureCJSProp(name string) {
-	if name == "" || name == "default" || m.locals[name] != nil {
+	if name == "" || name == "default" || m.exports[name] != nil {
 		return
 	}
 	if !m.cjsAllowsProp(name) {
 		return
 	}
-	m.locals[name] = &esLocal{name: name, cjsFromExports: name}
-	m.exports[name] = &esExp{name: name, local: name}
+	key := m.uniqueLocalKey(name)
+	m.locals[key] = &esLocal{name: key, cjsFromExports: name, cjsExportName: name}
+	m.exports[name] = &esExp{name: name, local: key}
 }
 
 func (m *esModule) cjsAllowsProp(name string) bool {
@@ -401,7 +433,7 @@ func commonJSHelperSource(name string) string {
 func (m *esModule) renderCJSBindings(mods map[string]*esModule, helper string) []string {
 	switch m.cjsMode {
 	case cjsDynamic:
-		return m.renderCJSDynamic(helper)
+		return m.renderCJSDynamic(mods, helper)
 	case cjsStatic:
 		return m.renderCJSStatic(mods)
 	default:
@@ -409,7 +441,7 @@ func (m *esModule) renderCJSBindings(mods map[string]*esModule, helper string) [
 	}
 }
 
-func (m *esModule) renderCJSDynamic(helper string) []string {
+func (m *esModule) renderCJSDynamic(mods map[string]*esModule, helper string) []string {
 	req := m.locals[cjsRequireLocal]
 	exp := m.locals[cjsExportsLocal]
 	if req == nil || exp == nil {
@@ -422,7 +454,7 @@ func (m *esModule) renderCJSDynamic(helper string) []string {
 		helper = "__commonJS"
 	}
 	var out []string
-	body := strings.TrimRight(m.src, "\n")
+	body := strings.TrimRight(applyEdits(m.src, m.requireEdits(mods)), "\n")
 	out = append(out, fmt.Sprintf("var %s = %s((exports, module) => {\n%s\n});", req.final, helper, body))
 	if m.liveLoc[cjsExportsLocal] && exp.final != "" {
 		out = append(out, fmt.Sprintf("const %s = %s();", exp.final, req.final))
@@ -457,7 +489,7 @@ func (m *esModule) renderCJSStatic(mods map[string]*esModule) []string {
 		if loc.final == "" || loc.cjsInit == nil {
 			continue
 		}
-		out = append(out, fmt.Sprintf("const %s = %s;", loc.final, m.renderExpr(loc.cjsInit)))
+		out = append(out, fmt.Sprintf("const %s = %s;", loc.final, m.renderExpr(mods, loc.cjsInit)))
 	}
 	if loc := m.locals[cjsExportsLocal]; loc != nil && loc.cjsObjectBundle && m.liveLoc[cjsExportsLocal] && loc.final != "" {
 		var props []string
@@ -469,7 +501,11 @@ func (m *esModule) renderCJSStatic(mods map[string]*esModule) []string {
 			if binding == nil || binding.final == "" {
 				continue
 			}
-			props = append(props, fmt.Sprintf("  %s: %s,", name, binding.final))
+			prop := binding.cjsExportName
+			if prop == "" {
+				prop = name
+			}
+			props = append(props, fmt.Sprintf("  %s: %s,", objectKeyText(prop), binding.final))
 		}
 		out = append(out, fmt.Sprintf("const %s = {\n%s\n};", loc.final, strings.Join(props, "\n")))
 	}
@@ -501,7 +537,7 @@ func (m *esModule) renderCJSPropLocals() []string {
 	return out
 }
 
-func (m *esModule) renderExpr(n *ast.Node) string {
+func (m *esModule) renderExpr(mods map[string]*esModule, n *ast.Node) string {
 	if n == nil {
 		return ""
 	}
@@ -511,25 +547,28 @@ func (m *esModule) renderExpr(n *ast.Node) string {
 	}
 	var edits []jsedit.Edit
 	m.walkRefs(n, nil, m.moduleScope(), func(r ref) {
-		if r.kind != refName || r.node == nil {
+		if r.node == nil {
 			return
 		}
-		final, ok := m.outputName(r.name)
-		if !ok || final == r.node.Text() {
-			return
+		switch r.kind {
+		case refName:
+			final, ok := m.outputName(r.name)
+			if !ok || final == r.node.Text() {
+				return
+			}
+			tok := jsedit.TokenStart(m.src, r.node)
+			edits = append(edits, jsedit.Edit{Start: tok - start, End: r.node.End() - start, Text: final})
+		case refRequire:
+			if final := m.requireExpr(mods, r.module); final != "" {
+				edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, r.node) - start, End: r.node.End() - start, Text: final})
+			}
 		}
-		tok := jsedit.TokenStart(m.src, r.node)
-		edits = append(edits, jsedit.Edit{Start: tok - start, End: r.node.End() - start, Text: final})
 	})
 	chunk := m.src[start:end]
 	if len(edits) == 0 {
 		return strings.TrimSpace(chunk)
 	}
-	out, err := jsedit.ApplyEdits(chunk, edits)
-	if err != nil {
-		return strings.TrimSpace(chunk)
-	}
-	return strings.TrimSpace(out)
+	return strings.TrimSpace(applyEdits(chunk, edits))
 }
 
 func cjsFactoryPreferredName(id string) string {

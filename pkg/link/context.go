@@ -29,6 +29,16 @@ func (c *linkContext) chunkSpec(target string) string {
 	return rel
 }
 
+// cjsFormat reports whether the output is a script (CommonJS or its IIFE/UMD wrappers).
+func (c *linkContext) cjsFormat() bool {
+	switch c.opts.Format {
+	case "cjs", "iife", "umd":
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *linkContext) resolve(importer, spec string) (resolved string, external bool, err error) {
 	if c.opts.Resolver == nil {
 		return "", false, fmt.Errorf("link: no resolver")

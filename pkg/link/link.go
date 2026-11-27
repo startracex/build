@@ -78,6 +78,10 @@ func Link(mods map[string]Module, entryID string, opts Options) (Result, error) 
 		if m == nil {
 			continue
 		}
+		// A shared module contributes its side effects to the chunk that owns it.
+		if err := m.instantiate(parsed); err != nil {
+			return Result{}, err
+		}
 		names, err := m.publicNames(parsed, map[string]bool{})
 		if err != nil {
 			return Result{}, err
@@ -103,7 +107,7 @@ func Link(mods map[string]Module, entryID string, opts Options) (Result, error) 
 	if format == "iife" || format == "umd" {
 		format = "cjs"
 	}
-	code := renderLinked(parsed, order, entry, format, helper, opts.CWD, opts.RootDir)
+	code := renderLinked(parsed, order, entry, format, helper, opts.CWD, opts.RootDir, opts.PreserveExports)
 	maps := map[string]string{}
 	for id, m := range parsed {
 		if !m.linkedMap.IsZero() {

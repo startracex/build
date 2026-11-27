@@ -34,6 +34,9 @@ type esModule struct {
 	path          string // os path for resolve importer
 	src           string
 	cjsNamedOrder []string
+	depOrder      []string          // module ids in declaration order, for evaluation order
+	extStars      []string          // external specifiers re-exported with export *
+	requireLocals map[string]string // required module id -> namespace object local
 	needed        []string
 	sideImps      []string
 	stars         []string // module ids re-exported with export *
@@ -50,27 +53,31 @@ type esLocal struct {
 	props           map[string]bool
 	stmt            *ast.Node
 	cjsFromExports  string // const x = __cjsExports.x
+	cjsExportName   string // exports property name when the local key differs
 	final           string
 	name            string
+	nsObject        string // module id whose namespace object this local materializes
 	idents          []*ast.Node
 	cjsFactory      bool // var require_x = __commonJS(...)
 	cjsFromFactory  bool // const __cjsExports = require_x()
 	cjsObjectBundle bool // const __cjsExports = { a, b }
 	defExpr         bool // synthetic const for `export default <expr>`
+	anonDecl        bool // anonymous `export default function(){}` / `class{}` needing a name
 	escapes         bool
 }
 
 type esImport struct {
-	props     map[string]bool
-	final     string
-	imported  string // export name, "*" for namespace
-	local     string
-	module    string // empty if external
-	spec      string
-	escapes   bool
-	external  bool
-	namespace bool
-	used      bool
+	props      map[string]bool
+	final      string
+	imported   string // export name, "*" for namespace
+	local      string
+	module     string // empty if external
+	spec       string
+	escapes    bool
+	external   bool
+	namespace  bool
+	sideEffect bool // bare `import "spec"` with no bindings
+	used       bool
 }
 
 type esExp struct {
@@ -116,18 +123,19 @@ func parseLinkedModule(ctx *linkContext, id, src, path string) (*esModule, error
 		impPath = filepath.FromSlash(id)
 	}
 	m := &esModule{
-		id:       id,
-		src:      src,
-		file:     file,
-		locals:   map[string]*esLocal{},
-		imports:  map[string]*esImport{},
-		exports:  map[string]*esExp{},
-		liveExp:  map[string]bool{},
-		liveLoc:  map[string]bool{},
-		scanning: map[string]bool{},
-		scanned:  map[string]bool{},
-		ctx:      ctx,
-		path:     impPath,
+		id:            id,
+		src:           src,
+		file:          file,
+		locals:        map[string]*esLocal{},
+		imports:       map[string]*esImport{},
+		exports:       map[string]*esExp{},
+		liveExp:       map[string]bool{},
+		liveLoc:       map[string]bool{},
+		scanning:      map[string]bool{},
+		scanned:       map[string]bool{},
+		requireLocals: map[string]string{},
+		ctx:           ctx,
+		path:          impPath,
 	}
 	if file.Statements != nil {
 		for _, stmt := range file.Statements.Nodes {
@@ -150,6 +158,7 @@ func (m *esModule) declareStmt(stmt *ast.Node) error {
 		exp := stmt.AsExportAssignment()
 		if exp.Expression != nil && exp.Expression.Kind == ast.KindIdentifier && !exp.IsExportEquals {
 			m.exports["default"] = &esExp{name: "default", local: exp.Expression.Text()}
+			m.noteExportedLocal(exp.Expression.Text())
 			return nil
 		}
 		local := &esLocal{name: "default", stmt: stmt, defExpr: true}
@@ -166,6 +175,8 @@ func (m *esModule) declareStmt(stmt *ast.Node) error {
 				}
 				m.exports[exported] = &esExp{name: exported, local: name.Text()}
 			}
+		} else {
+			m.declareAnonymousDefault(stmt)
 		}
 	case ast.KindClassDeclaration:
 		if name := stmt.AsClassDeclaration().Name(); name != nil {
@@ -177,11 +188,27 @@ func (m *esModule) declareStmt(stmt *ast.Node) error {
 				}
 				m.exports[exported] = &esExp{name: exported, local: name.Text()}
 			}
+		} else {
+			m.declareAnonymousDefault(stmt)
 		}
 	case ast.KindVariableStatement:
 		m.declareVars(stmt)
 	}
 	return nil
+}
+
+// declareAnonymousDefault records `export default function(){}` / `export default class{}`. The
+// declaration has no name to bind, so the linker names it after the default export.
+func (m *esModule) declareAnonymousDefault(stmt *ast.Node) {
+	if !ast.HasSyntacticModifier(stmt, ast.ModifierFlagsExport) ||
+		!ast.HasSyntacticModifier(stmt, ast.ModifierFlagsDefault) {
+		return
+	}
+	if m.locals["default"] != nil {
+		return
+	}
+	m.locals["default"] = &esLocal{name: "default", stmt: stmt, defExpr: true, anonDecl: true}
+	m.exports["default"] = &esExp{name: "default", local: "default"}
 }
 
 func (m *esModule) addLocal(name string, stmt, ident *ast.Node) {
@@ -233,10 +260,22 @@ func (m *esModule) declareImport(stmt *ast.Node) error {
 			chunkExt = m.ctx.chunkSpec(cp)
 		}
 	}
+	if !external && chunkExt == "" && resolved != "" {
+		// Declaration order decides evaluation order.
+		m.depOrder = append(m.depOrder, modpath.ModuleID(resolved))
+	}
 	if decl.ImportClause == nil {
-		if !external {
-			m.sideImps = append(m.sideImps, modpath.ModuleID(resolved))
+		if external {
+			// A bare external import still runs for its side effects.
+			key := m.uniqueImportKey("sideEffect")
+			m.imports[key] = &esImport{
+				local: key, spec: spec, external: true, sideEffect: true, used: true,
+				props: map[string]bool{},
+			}
+			return nil
 		}
+		id := modpath.ModuleID(resolved)
+		m.sideImps = append(m.sideImps, id)
 		return nil
 	}
 	clause := decl.ImportClause.AsImportClause()
@@ -312,6 +351,8 @@ func (m *esModule) declareExport(stmt *ast.Node) error {
 				local = spec.PropertyName.Text()
 			}
 			m.exports[exported] = &esExp{name: exported, local: local}
+			// An exported import must stay imported even when nothing else reads it.
+			m.noteExportedLocal(local)
 		}
 		return nil
 	}
@@ -323,31 +364,50 @@ func (m *esModule) declareExport(stmt *ast.Node) error {
 	if err != nil {
 		return err
 	}
+	// A re-export from a module that lives in another chunk is an external re-export of that chunk.
+	useSpec := spec
+	if !external && resolved != "" && m.ctx.opts.Chunks != nil {
+		if cp := m.ctx.chunkRel(modpath.ModuleID(resolved)); cp != "" && cp != m.ctx.opts.LinkingChunk {
+			external = true
+			useSpec = m.ctx.chunkSpec(cp)
+		}
+	}
 	from := ""
 	if !external {
 		from = modpath.ModuleID(resolved)
 	}
 	if decl.ExportClause == nil {
 		if external {
-			return fmt.Errorf("cannot re-export * from external module %s", strconv.Quote(spec))
+			if m.ctx.cjsFormat() {
+				return fmt.Errorf("cannot re-export * from external module %s in CommonJS output", strconv.Quote(useSpec))
+			}
+			if !slices.Contains(m.extStars, useSpec) {
+				m.extStars = append(m.extStars, useSpec)
+			}
+			return nil
 		}
 		m.stars = append(m.stars, from)
+		m.depOrder = append(m.depOrder, from)
 		return nil
 	}
 	switch decl.ExportClause.Kind {
 	case ast.KindNamespaceExport:
 		name := decl.ExportClause.AsNamespaceExport().Name().Text()
 		if external {
-			m.exports[name] = &esExp{name: name, fromName: "*", from: spec}
-			m.exports[name].starNS = true
-			// external namespace is represented as an import
-			m.imports[name] = &esImport{
-				local: name, spec: spec, external: true, imported: "*", namespace: true,
-				props: map[string]bool{},
+			// Bind the external namespace to a unique local and export that binding.
+			key := m.uniqueImportKey(name)
+			m.imports[key] = &esImport{
+				local: key, spec: useSpec, external: true, imported: "*", namespace: true,
+				escapes: true, used: true, props: map[string]bool{},
 			}
+			m.exports[name] = &esExp{name: name, local: key}
 			return nil
 		}
-		m.exports[name] = &esExp{name: name, from: from, fromName: "*", starNS: true}
+		// Materialize the internal namespace object as a local, exported under this name.
+		key := m.uniqueLocalKey(name)
+		m.locals[key] = &esLocal{name: key, nsObject: from}
+		m.exports[name] = &esExp{name: name, local: key}
+		m.depOrder = append(m.depOrder, from)
 	case ast.KindNamedExports:
 		elements := decl.ExportClause.AsNamedExports().Elements
 		if elements == nil {
@@ -364,13 +424,47 @@ func (m *esModule) declareExport(stmt *ast.Node) error {
 				orig = specNode.PropertyName.Text()
 			}
 			if external {
-				m.exports[exported] = &esExp{name: exported, from: spec, fromName: orig}
+				// Keep the binding imported, then re-export it from this module.
+				key := m.uniqueImportKey(exported)
+				m.imports[key] = &esImport{
+					local: key, spec: useSpec, external: true, imported: orig, used: true,
+					props: map[string]bool{},
+				}
+				m.exports[exported] = &esExp{name: exported, local: key}
 				continue
 			}
 			m.exports[exported] = &esExp{name: exported, from: from, fromName: orig}
 		}
+		if !external {
+			m.depOrder = append(m.depOrder, from)
+		}
 	}
 	return nil
+}
+
+// noteExportedLocal makes an import backing an exported local binding live, including the namespace
+// object an `import * as ns` needs when the export is the only reader.
+func (m *esModule) noteExportedLocal(name string) {
+	imp := m.imports[name]
+	if imp == nil {
+		return
+	}
+	imp.used = true
+	if imp.namespace {
+		imp.escapes = true
+	}
+}
+
+// uniqueImportKey returns a unique local key for a synthesized import binding.
+func (m *esModule) uniqueImportKey(base string) string {
+	key := base
+	if !jsedit.IsIdentifierName(key) {
+		key = "ext"
+	}
+	for m.locals[key] != nil || m.imports[key] != nil {
+		key += "$"
+	}
+	return key
 }
 
 func (m *esModule) osPath() string {
@@ -491,6 +585,12 @@ func markLocal(mods map[string]*esModule, m *esModule, name string) error {
 }
 
 func markLocalProps(mods map[string]*esModule, m *esModule, name string, props map[string]bool, escapes bool) error {
+	// A namespace import's local stands for the module namespace object: everything exported by the
+	// dependency must stay live, and the object itself must be rendered.
+	if imp, ok := m.imports[name]; ok && imp.namespace && m.locals[name] == nil {
+		imp.escapes = true
+		return m.markImport(mods, imp, "*")
+	}
 	loc := m.locals[name]
 	grown := false
 	if loc != nil {
@@ -531,6 +631,25 @@ func markLocalProps(mods map[string]*esModule, m *esModule, name string, props m
 	m.scanned[name] = true
 	defer delete(m.scanning, name)
 	switch {
+	case loc.nsObject != "":
+		dep := mods[loc.nsObject]
+		if dep == nil {
+			return nil
+		}
+		m.need(dep.id)
+		names, err := dep.publicNames(mods, map[string]bool{})
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			if !loc.escapes && len(loc.props) > 0 && !loc.props[n] {
+				continue
+			}
+			if err := markExport(mods, dep, n, map[string]bool{}); err != nil {
+				return err
+			}
+		}
+		return nil
 	case loc.cjsFromExports != "":
 		return markLocal(mods, m, cjsExportsLocal)
 	case loc.cjsFromFactory:
@@ -646,6 +765,8 @@ func (m *esModule) applyRef(mods map[string]*esModule, r ref) error {
 		}
 		imp.escapes = true
 		return m.markImport(mods, imp, "*")
+	case refRequire:
+		return m.markRequire(mods, r.module)
 	case refDynamic:
 		if r.external {
 			return nil
@@ -656,6 +777,7 @@ func (m *esModule) applyRef(mods map[string]*esModule, r ref) error {
 			}
 		}
 		m.need(r.module)
+		m.depOrder = append(m.depOrder, r.module)
 		dep := mods[r.module]
 		if dep == nil {
 			return nil
@@ -684,6 +806,10 @@ func (m *esModule) resolveExport(mods map[string]*esModule, name string, stack m
 			if imp, isImp := m.imports[exp.local]; isImp && exp.from == "" {
 				if imp.external {
 					return expTarget{extSpec: imp.spec, extName: imp.imported, extNS: imp.namespace}, true, nil
+				}
+				if imp.namespace {
+					// The namespace object local stands in for the dependency's namespace.
+					return expTarget{mod: m, local: exp.local}, true, nil
 				}
 				dep := mods[imp.module]
 				if dep == nil {
@@ -740,6 +866,7 @@ const (
 	refNSProp
 	refNSValue
 	refDynamic
+	refRequire
 )
 
 type ref struct {
@@ -838,6 +965,10 @@ func (m *esModule) walkRefs(n, parent *ast.Node, sc *scope, fn func(ref)) {
 		call := n.AsCallExpression()
 		if call.Expression != nil && call.Expression.Kind == ast.KindImportKeyword {
 			m.noteDynamic(n, fn)
+			return
+		}
+		if id, ok := m.requireTarget(n, sc); ok {
+			fn(ref{kind: refRequire, name: "require", module: id, node: n})
 			return
 		}
 	case ast.KindBindingElement:
@@ -956,7 +1087,7 @@ func (m *esModule) walkElement(n *ast.Node, sc *scope, fn func(ref)) {
 
 func (m *esModule) noteDynamic(n *ast.Node, fn func(ref)) {
 	args := n.Arguments()
-	if len(args) != 1 || args[0].Kind != ast.KindStringLiteral {
+	if len(args) < 1 || specifierText(args[0]) == "" {
 		call := n.AsCallExpression()
 		m.walk(call.Expression, n, m.moduleScope(), fn)
 		for _, arg := range args {
@@ -964,13 +1095,106 @@ func (m *esModule) noteDynamic(n *ast.Node, fn func(ref)) {
 		}
 		return
 	}
-	spec := args[0].Text()
+	spec := specifierText(args[0])
 	resolved, external, err := m.ctx.resolve(m.osPath(), spec)
 	if err != nil || external {
 		fn(ref{kind: refDynamic, name: spec, external: true, node: n})
 		return
 	}
 	fn(ref{kind: refDynamic, name: spec, module: modpath.ModuleID(resolved), node: n})
+}
+
+// requireTarget resolves require("...") when the target is part of this bundle.
+func (m *esModule) requireTarget(n *ast.Node, sc *scope) (string, bool) {
+	call := n.AsCallExpression()
+	if call.Expression == nil || call.Expression.Kind != ast.KindIdentifier || call.Expression.Text() != "require" {
+		return "", false
+	}
+	// A module local or an inner scope can shadow the CommonJS require function.
+	if sc == nil || sc.shadows("require") || m.locals["require"] != nil || m.imports["require"] != nil {
+		return "", false
+	}
+	args := n.Arguments()
+	if len(args) != 1 {
+		return "", false
+	}
+	spec := specifierText(args[0])
+	if spec == "" {
+		return "", false
+	}
+	resolved, external, err := m.ctx.resolve(m.osPath(), spec)
+	if err != nil || external || resolved == "" {
+		return "", false
+	}
+	id := modpath.ModuleID(resolved)
+	if rel := m.ctx.chunkRel(id); rel != "" && rel != m.ctx.opts.LinkingChunk {
+		// require() is synchronous, so a target in another chunk cannot be loaded.
+		return "", false
+	}
+	return id, true
+}
+
+// markRequire keeps a required module's exports live and records the binding that replaces the call.
+func (m *esModule) markRequire(mods map[string]*esModule, id string) error {
+	dep := mods[id]
+	if dep == nil {
+		return nil
+	}
+	m.need(id)
+	m.depOrder = append(m.depOrder, id)
+	if err := dep.instantiate(mods); err != nil {
+		return err
+	}
+	if dep.cjsMode != cjsNone {
+		// require() returns module.exports, which the CommonJS binding holds.
+		return markExportProps(mods, dep, "default", nil, true, map[string]bool{})
+	}
+	key, ok := m.requireLocals[id]
+	if !ok {
+		key = m.uniqueLocalKey("requireNS")
+		m.locals[key] = &esLocal{name: key, nsObject: id}
+		m.requireLocals[id] = key
+		if err := markLocalProps(mods, m, key, nil, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// requireExpr is the value a bundled require("...") call is replaced with.
+func (m *esModule) requireExpr(mods map[string]*esModule, id string) string {
+	dep := mods[id]
+	if dep == nil {
+		return ""
+	}
+	if dep.cjsMode != cjsNone {
+		target, ok, err := dep.resolveExport(mods, "default", map[string]bool{})
+		if err != nil || !ok {
+			return ""
+		}
+		return bindingText(target, dep)
+	}
+	if key := m.requireLocals[id]; key != "" {
+		return m.locals[key].final
+	}
+	return ""
+}
+
+// requireEdits rewrites bundled require() calls in a module body emitted verbatim.
+func (m *esModule) requireEdits(mods map[string]*esModule) []jsedit.Edit {
+	if m.file == nil {
+		return nil
+	}
+	var edits []jsedit.Edit
+	m.walkRefs(m.file.AsNode(), nil, m.moduleScope(), func(r ref) {
+		if r.kind != refRequire || r.node == nil {
+			return
+		}
+		if text := m.requireExpr(mods, r.module); text != "" {
+			edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: text})
+		}
+	})
+	return edits
 }
 
 func (m *esModule) noteIdent(n, parent *ast.Node, sc *scope, fn func(ref)) {
@@ -1003,6 +1227,9 @@ func isDeclarationName(n, parent *ast.Node) bool {
 	case ast.KindClassDeclaration:
 		name := parent.AsClassDeclaration().Name()
 		return name == n
+	case ast.KindClassExpression:
+		name := parent.AsClassExpression().Name()
+		return name == n
 	case ast.KindVariableDeclaration:
 		return parent.AsVariableDeclaration().Name() == n
 	case ast.KindParameter:
@@ -1023,12 +1250,23 @@ func isPropertyName(n, parent *ast.Node) bool {
 		return parent.AsPropertyAccessExpression().Name() == n
 	case ast.KindPropertyAssignment:
 		return parent.AsPropertyAssignment().Name() == n
+	case ast.KindPropertyDeclaration:
+		return parent.AsPropertyDeclaration().Name() == n
 	case ast.KindMethodDeclaration:
 		return parent.AsMethodDeclaration().Name() == n
 	case ast.KindGetAccessor:
 		return parent.AsGetAccessorDeclaration().Name() == n
 	case ast.KindSetAccessor:
 		return parent.AsSetAccessorDeclaration().Name() == n
+	case ast.KindMetaProperty:
+		// import.meta / new.target name tokens are not references.
+		return parent.AsMetaProperty().Name() == n
+	case ast.KindLabeledStatement:
+		return parent.AsLabeledStatement().Label == n
+	case ast.KindBreakStatement:
+		return parent.AsBreakStatement().Label == n
+	case ast.KindContinueStatement:
+		return parent.AsContinueStatement().Label == n
 	default:
 		return false
 	}
@@ -1137,7 +1375,7 @@ func assignNames(mods map[string]*esModule, order []string, names *namer) error 
 	for _, id := range order {
 		m := mods[id]
 		for _, imp := range m.imports {
-			if !imp.external || !importLive(m, imp) {
+			if !imp.external || !importLive(m, imp) || imp.sideEffect {
 				continue
 			}
 			if imp.namespace && imp.escapes {
@@ -1184,7 +1422,7 @@ func assignNames(mods map[string]*esModule, order []string, names *namer) error 
 		m := mods[id]
 		locals := make([]string, 0, len(m.locals))
 		for name, loc := range m.locals {
-			if m.liveLoc[name] || (loc.defExpr && m.liveExp["default"]) || m.keptLocal(loc) {
+			if m.liveLoc[name] || (loc.defExpr && m.liveExp["default"]) || loc.anonDecl || m.keptLocal(loc) {
 				locals = append(locals, name)
 			}
 		}
@@ -1203,7 +1441,7 @@ func assignNames(mods map[string]*esModule, order []string, names *namer) error 
 			loc.final = names.take(pref)
 		}
 		for _, imp := range m.imports {
-			if !imp.external {
+			if !imp.external || imp.sideEffect {
 				continue
 			}
 			if imp.namespace && imp.escapes {
@@ -1248,6 +1486,9 @@ func assignNames(mods map[string]*esModule, order []string, names *namer) error 
 }
 
 func importLive(m *esModule, imp *esImport) bool {
+	if imp.sideEffect {
+		return true
+	}
 	if imp.external && imp.namespace && (imp.escapes || len(imp.props) > 0) {
 		return true
 	}
@@ -1298,7 +1539,7 @@ func (m *esModule) markImport(mods map[string]*esModule, imp *esImport, prop str
 	return markExportProps(mods, dep, imported, imp.props, escapes, map[string]bool{})
 }
 
-func renderLinked(mods map[string]*esModule, order []string, entry *esModule, format string, helper string, cwd, rootDir string) string {
+func renderLinked(mods map[string]*esModule, order []string, entry *esModule, format string, helper string, cwd, rootDir string, preserve []string) string {
 	var paths []string
 	for _, id := range order {
 		paths = append(paths, filepath.FromSlash(id))
@@ -1307,7 +1548,7 @@ func renderLinked(mods map[string]*esModule, order []string, entry *esModule, fo
 	if root == "" {
 		root = modpath.DisplayRoot(cwd, paths)
 	}
-	sorted := topoModules(mods, entry)
+	sorted := topoModules(mods, entry, preserve)
 
 	var b strings.Builder
 	var lines []string
@@ -1347,6 +1588,18 @@ func renderLinked(mods map[string]*esModule, order []string, entry *esModule, fo
 		fmt.Fprintf(&b, "// %s\n%s\n\n", s.display, s.body)
 	}
 	named, def := entry.exportList(mods)
+	extStars := entry.externalStars(mods, map[string]bool{})
+	// A chunk exposes the exports of every module it preserves, so importers can reach them.
+	named, def = preserveExports(mods, entry, preserve, named, def)
+	for _, id := range preserve {
+		if m := mods[id]; m != nil {
+			extStars = append(extStars, m.externalStars(mods, map[string]bool{})...)
+		}
+	}
+	if len(extStars) > 1 {
+		slices.Sort(extStars)
+		extStars = slices.Compact(extStars)
+	}
 	if format == "cjs" {
 		b.WriteString("module.exports = {\n")
 		for _, item := range named {
@@ -1368,7 +1621,10 @@ func renderLinked(mods map[string]*esModule, order []string, entry *esModule, fo
 		return b.String()
 	}
 	if len(named) == 0 && def == "" {
-		if !strings.Contains(b.String(), "import ") {
+		for _, spec := range extStars {
+			fmt.Fprintf(&b, "export * from %s;\n", strconv.Quote(spec))
+		}
+		if !strings.Contains(b.String(), "import ") && !strings.Contains(b.String(), "export ") {
 			b.WriteString("export {};\n")
 		}
 		return b.String()
@@ -1383,7 +1639,74 @@ func renderLinked(mods map[string]*esModule, order []string, entry *esModule, fo
 	if def != "" {
 		fmt.Fprintf(&b, "export default %s;\n", def)
 	}
+	for _, spec := range extStars {
+		fmt.Fprintf(&b, "export * from %s;\n", strconv.Quote(spec))
+	}
 	return b.String()
+}
+
+// preserveExports adds the public exports of the modules a chunk preserves, so importers of the
+// chunk can reach bindings that belong to a non-root shared module.
+func preserveExports(mods map[string]*esModule, entry *esModule, preserve []string, named []string, def string) ([]string, string) {
+	if len(preserve) == 0 {
+		return named, def
+	}
+	seen := map[string]bool{}
+	for _, item := range named {
+		seen[exportName(item)] = true
+	}
+	if def != "" {
+		seen["default"] = true
+	}
+	var defaults []string
+	for _, id := range preserve {
+		m := mods[id]
+		if m == nil || m == entry {
+			continue
+		}
+		moduleNamed, moduleDef := m.exportList(mods)
+		for _, item := range moduleNamed {
+			name := exportName(item)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			named = append(named, item)
+		}
+		if moduleDef != "" && moduleDef != def && !slices.Contains(defaults, moduleDef) {
+			defaults = append(defaults, moduleDef)
+		}
+	}
+	// A chunk has one default export, so only an unambiguous preserved default can be exposed.
+	if def == "" && len(defaults) == 1 {
+		def = defaults[0]
+	}
+	return named, def
+}
+
+// exportName is the exported name in an export-list entry, which is "name" or "binding as name".
+func exportName(item string) string {
+	if i := strings.Index(item, " as "); i >= 0 {
+		return strings.Trim(item[i+4:], `"`)
+	}
+	return item
+}
+
+// externalStars lists `export * from "spec"` targets reachable through internal star re-exports.
+func (m *esModule) externalStars(mods map[string]*esModule, stack map[string]bool) []string {
+	if m == nil || stack[m.id] {
+		return nil
+	}
+	stack[m.id] = true
+	defer delete(stack, m.id)
+	out := slices.Clone(m.extStars)
+	for _, id := range m.stars {
+		if dep := mods[id]; dep != nil {
+			out = append(out, dep.externalStars(mods, stack)...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func externalRequires(mods []*esModule) []string {
@@ -1393,6 +1716,7 @@ func externalRequires(mods []*esModule) []string {
 		def   string
 		ns    string
 		named []named
+		side  bool
 	}
 	groups := map[string]*group{}
 	var specs []string
@@ -1406,6 +1730,10 @@ func externalRequires(mods []*esModule) []string {
 				g = &group{spec: imp.spec}
 				groups[imp.spec] = g
 				specs = append(specs, imp.spec)
+			}
+			if imp.sideEffect {
+				g.side = true
+				continue
 			}
 			switch {
 			case imp.namespace && imp.escapes:
@@ -1425,6 +1753,7 @@ func externalRequires(mods []*esModule) []string {
 	var lines []string
 	for _, spec := range specs {
 		g := groups[spec]
+		before := len(lines)
 		if g.ns != "" {
 			lines = append(lines, fmt.Sprintf("const %s = require(%s);", g.ns, strconv.Quote(g.spec)))
 		}
@@ -1439,20 +1768,27 @@ func externalRequires(mods []*esModule) []string {
 				continue
 			}
 			seen[item.exported] = true
+			key := item.exported
+			if !jsedit.IsIdentifierName(key) {
+				key = strconv.Quote(key)
+			}
 			if item.local == item.exported {
-				parts = append(parts, item.exported)
+				parts = append(parts, key)
 			} else {
-				parts = append(parts, item.exported+": "+item.local)
+				parts = append(parts, key+": "+item.local)
 			}
 		}
 		if len(parts) > 0 {
 			lines = append(lines, fmt.Sprintf("const { %s } = require(%s);", strings.Join(parts, ", "), strconv.Quote(g.spec)))
 		}
+		if g.side && len(lines) == before {
+			lines = append(lines, fmt.Sprintf("require(%s);", strconv.Quote(g.spec)))
+		}
 	}
 	return lines
 }
 
-func topoModules(mods map[string]*esModule, entry *esModule) []*esModule {
+func topoModules(mods map[string]*esModule, entry *esModule, preserve []string) []*esModule {
 	var out []*esModule
 	visiting := map[string]bool{}
 	done := map[string]bool{}
@@ -1463,7 +1799,6 @@ func topoModules(mods map[string]*esModule, entry *esModule) []*esModule {
 		}
 		visiting[m.id] = true
 		deps := m.deps(mods)
-		slices.Sort(deps)
 		for _, id := range deps {
 			visit(mods[id])
 		}
@@ -1472,6 +1807,10 @@ func topoModules(mods map[string]*esModule, entry *esModule) []*esModule {
 		out = append(out, m)
 	}
 	visit(entry)
+	// A chunk also renders the modules it preserves, not just the entry's dependency graph.
+	for _, id := range preserve {
+		visit(mods[id])
+	}
 	return out
 }
 
@@ -1502,6 +1841,10 @@ func (m *esModule) deps(mods map[string]*esModule) []string {
 		seen[id] = true
 		out = append(out, id)
 	}
+	// Declaration order preserves dependency evaluation order; remaining needs follow.
+	for _, id := range m.depOrder {
+		add(id)
+	}
 	for _, id := range m.needed {
 		add(id)
 	}
@@ -1518,6 +1861,7 @@ func externalImports(mods []*esModule) []string {
 		def   string
 		ns    string
 		named []named
+		side  bool
 	}
 	groups := map[string]*group{}
 	var specs []string
@@ -1531,6 +1875,10 @@ func externalImports(mods []*esModule) []string {
 				g = &group{spec: imp.spec}
 				groups[imp.spec] = g
 				specs = append(specs, imp.spec)
+			}
+			if imp.sideEffect {
+				g.side = true
+				continue
 			}
 			switch {
 			case imp.namespace && imp.escapes:
@@ -1561,13 +1909,20 @@ func externalImports(mods []*esModule) []string {
 				continue
 			}
 			seen[item.exported] = true
+			key := item.exported
+			if !jsedit.IsIdentifierName(key) {
+				key = strconv.Quote(key)
+			}
 			if item.local == item.exported {
-				parts = append(parts, item.exported)
+				parts = append(parts, key)
 			} else {
-				parts = append(parts, item.exported+" as "+item.local)
+				parts = append(parts, key+" as "+item.local)
 			}
 		}
 		if g.def == "" && len(parts) == 0 {
+			if g.side {
+				lines = append(lines, "import "+strconv.Quote(g.spec)+";")
+			}
 			continue
 		}
 		line := "import "
@@ -1621,8 +1976,14 @@ func (entry *esModule) exportList(mods map[string]*esModule) (named []string, de
 }
 
 func bindingText(target expTarget, m *esModule) string {
-	if target.mod != nil && target.local != "" && target.mod.locals[target.local] != nil {
-		return target.mod.locals[target.local].final
+	if target.mod != nil && target.local != "" {
+		if loc := target.mod.locals[target.local]; loc != nil {
+			return loc.final
+		}
+		// A namespace re-export binds the import's object.
+		if imp := target.mod.imports[target.local]; imp != nil {
+			return imp.final
+		}
 	}
 	if target.extSpec != "" {
 		return m.extFinal[extKey{target.extSpec, target.extName}]
@@ -1632,6 +1993,9 @@ func bindingText(target expTarget, m *esModule) string {
 
 func (m *esModule) renderBody(mods map[string]*esModule, helper string) string {
 	var chunks []string
+	for _, obj := range m.namespaceLocalObjects(mods) {
+		chunks = append(chunks, obj)
+	}
 	for _, imp := range m.namespaceObjects(mods) {
 		chunks = append(chunks, imp)
 	}
@@ -1644,25 +2008,25 @@ func (m *esModule) renderBody(mods map[string]*esModule, helper string) string {
 		for _, stmt := range m.file.Statements.Nodes {
 			edits = append(edits, m.statementEdits(mods, stmt)...)
 		}
-		if text, err := jsedit.ApplyEdits(m.src, edits); err == nil {
-			if !m.jsMap.IsZero() && len(edits) > 0 {
-				m.linkedMap = sourcemap.RemapEdits(m.jsMap, m.src, edits)
-			} else if !m.jsMap.IsZero() {
-				m.linkedMap = m.jsMap
-			}
-			if trimmed := strings.TrimSpace(text); trimmed != "" {
-				// Account for leading trim when remapping was based on full edited text.
-				if !m.linkedMap.IsZero() {
-					if lead := strings.Index(text, trimmed); lead > 0 {
-						leadLines := strings.Count(text[:lead], "\n")
-						if leadLines > 0 {
-							// Negative offset: drop leading generated lines from the map.
-							m.linkedMap = sourcemap.DropLeadingLines(m.linkedMap, leadLines)
-						}
+		clean := sanitizeEdits(edits)
+		text := applyEdits(m.src, clean)
+		if !m.jsMap.IsZero() && len(clean) > 0 {
+			m.linkedMap = sourcemap.RemapEdits(m.jsMap, m.src, clean)
+		} else if !m.jsMap.IsZero() {
+			m.linkedMap = m.jsMap
+		}
+		if trimmed := strings.TrimSpace(text); trimmed != "" {
+			// Account for leading trim when remapping was based on full edited text.
+			if !m.linkedMap.IsZero() {
+				if lead := strings.Index(text, trimmed); lead > 0 {
+					leadLines := strings.Count(text[:lead], "\n")
+					if leadLines > 0 {
+						// Negative offset: drop leading generated lines from the map.
+						m.linkedMap = sourcemap.DropLeadingLines(m.linkedMap, leadLines)
 					}
 				}
-				chunks = append(chunks, trimmed)
 			}
+			chunks = append(chunks, trimmed)
 		}
 	} else if !m.jsMap.IsZero() {
 		m.linkedMap = m.jsMap
@@ -1689,25 +2053,54 @@ func (m *esModule) namespaceObjects(mods map[string]*esModule) []string {
 		if dep == nil {
 			continue
 		}
-		names, _ := dep.publicNames(mods, map[string]bool{})
-		var props []string
-		for _, exp := range names {
-			if !dep.liveExp[exp] {
-				continue
-			}
-			target, ok, err := dep.resolveExport(mods, exp, map[string]bool{})
-			if err != nil || !ok {
-				continue
-			}
-			binding := bindingText(target, dep)
-			if binding == "" {
-				continue
-			}
-			props = append(props, propLine(exp, binding))
-		}
-		out = append(out, "const "+imp.final+" = {\n"+strings.Join(props, "\n")+"\n};")
+		out = append(out, "const "+imp.final+" = {\n"+m.namespaceProps(mods, dep)+"\n};")
 	}
 	return out
+}
+
+// namespaceLocalObjects materializes the namespace objects of `export * as ns from "./m"` locals.
+func (m *esModule) namespaceLocalObjects(mods map[string]*esModule) []string {
+	var keys []string
+	for name, loc := range m.locals {
+		if loc.nsObject != "" {
+			keys = append(keys, name)
+		}
+	}
+	slices.Sort(keys)
+	var out []string
+	for _, key := range keys {
+		loc := m.locals[key]
+		if loc.final == "" {
+			continue
+		}
+		dep := mods[loc.nsObject]
+		if dep == nil {
+			continue
+		}
+		out = append(out, "const "+loc.final+" = {\n"+m.namespaceProps(mods, dep)+"\n};")
+	}
+	return out
+}
+
+// namespaceProps renders the live exports of dep as getter properties so the object stays a live view.
+func (m *esModule) namespaceProps(mods map[string]*esModule, dep *esModule) string {
+	names, _ := dep.publicNames(mods, map[string]bool{})
+	var props []string
+	for _, exp := range names {
+		if !dep.liveExp[exp] {
+			continue
+		}
+		target, ok, err := dep.resolveExport(mods, exp, map[string]bool{})
+		if err != nil || !ok {
+			continue
+		}
+		binding := bindingText(target, dep)
+		if binding == "" {
+			continue
+		}
+		props = append(props, propLine(exp, binding))
+	}
+	return strings.Join(props, "\n")
 }
 
 func propLine(name, binding string) string {
@@ -1717,26 +2110,43 @@ func propLine(name, binding string) string {
 	return "  get " + strconv.Quote(name) + "() { return " + binding + "; },"
 }
 
+// objectKeyText renders an object literal key, quoting names that are not identifiers.
+func objectKeyText(name string) string {
+	if jsedit.IsIdentifierName(name) {
+		return name
+	}
+	return strconv.Quote(name)
+}
+
 func (m *esModule) statementEdits(mods map[string]*esModule, stmt *ast.Node) []jsedit.Edit {
 	if stmt.Pos() < 0 || stmt.End() <= stmt.Pos() {
 		return nil
 	}
 	if !m.keepStmt(stmt) {
-		return []jsedit.Edit{{Start: stmt.Pos(), End: stmt.End(), Text: ""}}
+		// Keep leading trivia so removing a statement does not join its neighbours.
+		return []jsedit.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: ""}}
 	}
 	if stmt.Kind == ast.KindExportAssignment {
 		exp := stmt.AsExportAssignment()
 		if exp.Expression == nil || exp.Expression.Kind == ast.KindIdentifier {
-			return []jsedit.Edit{{Start: stmt.Pos(), End: stmt.End(), Text: ""}}
+			return []jsedit.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: ""}}
 		}
 		loc := m.locals["default"]
 		if loc == nil || loc.final == "" {
-			return []jsedit.Edit{{Start: stmt.Pos(), End: stmt.End(), Text: ""}}
+			return []jsedit.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: ""}}
 		}
 		expr := m.renameSpan(exp.Expression.Pos(), exp.Expression.End())
-		return []jsedit.Edit{{Start: stmt.Pos(), End: stmt.End(), Text: "const " + loc.final + " = " + expr + ";"}}
+		return []jsedit.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: "const " + loc.final + " = " + strings.TrimSpace(expr) + ";"}}
 	}
 	var edits []jsedit.Edit
+	if loc := m.locals["default"]; loc != nil && loc.anonDecl && loc.stmt == stmt {
+		// An anonymous default declaration needs a name so stripping the export prefix leaves valid syntax.
+		if _, after, ok := stripExportSpan(m.src, stmt); ok && loc.final != "" {
+			if pos, ok := anonymousDeclNamePos(m.src, after, stmt.End()); ok {
+				edits = append(edits, jsedit.Edit{Start: pos, End: pos, Text: " " + loc.final})
+			}
+		}
+	}
 	if start, end, ok := stripExportSpan(m.src, stmt); ok {
 		edits = append(edits, jsedit.Edit{Start: start, End: end, Text: ""})
 	}
@@ -1779,6 +2189,10 @@ func (m *esModule) statementEdits(mods map[string]*esModule, stmt *ast.Node) []j
 				return
 			}
 			if final := m.propBinding(mods, imp, r.prop); final != "" {
+				edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: final})
+			}
+		case refRequire:
+			if final := m.requireExpr(mods, r.module); final != "" {
 				edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: final})
 			}
 		case refDynamic:
@@ -1898,8 +2312,8 @@ func (m *esModule) renameSpan(start, end int) string {
 			}
 		})
 	}
-	text, err := jsedit.ApplyEdits(m.src[start:end], edits)
-	if err != nil {
+	text := applyEdits(m.src[start:end], edits)
+	if text == "" && end > start {
 		return m.src[start:end]
 	}
 	return text
@@ -2008,6 +2422,50 @@ func skipSpaces(s string, i int) int {
 		i++
 	}
 	return i
+}
+
+// anonymousDeclNamePos returns the offset after the function/class keyword where a missing
+// declaration name belongs, skipping async and a generator star.
+func anonymousDeclNamePos(src string, from, limit int) (int, bool) {
+	if from < 0 || limit > len(src) || from >= limit {
+		return 0, false
+	}
+	seg := src[from:limit]
+	i := skipTrivia(seg)
+	for i < len(seg) {
+		c := seg[i]
+		if !isWordStart(c) {
+			return 0, false
+		}
+		j := i + 1
+		for j < len(seg) && isWordPart(seg[j]) {
+			j++
+		}
+		switch seg[i:j] {
+		case "async":
+			i = skipTrivia(seg[j:]) + j
+		case "function":
+			// A generator star is part of the name position.
+			k := skipTrivia(seg[j:]) + j
+			if k < len(seg) && seg[k] == '*' {
+				return from + k + 1, true
+			}
+			return from + j, true
+		case "class":
+			return from + j, true
+		default:
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
+func isWordStart(c byte) bool {
+	return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+func isWordPart(c byte) bool {
+	return isWordStart(c) || c >= '0' && c <= '9'
 }
 
 func hasWord(s string, i int, word string) bool {
