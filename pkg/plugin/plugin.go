@@ -54,9 +54,10 @@ func RunLoad(plugins []Plugin, ctx HookCtx, id string) (code string, ok bool, er
 	return "", false, nil
 }
 
-// RunTransform runs Transform in order and chains each returned map onto the previous one.
-func RunTransform(plugins []Plugin, ctx HookCtx, code, sourceText, id string) (string, *sourcemap.Map, error) {
-	var currentMap *sourcemap.Map
+// RunTransform runs Transform in order, chaining each returned map onto the previous one and onto prev, the map that already describes code.
+// The result maps the final text back to the original source, so the caller can use it as is rather than composing again.
+func RunTransform(plugins []Plugin, ctx HookCtx, code, sourceText, id string, prev *sourcemap.Map) (string, *sourcemap.Map, error) {
+	currentMap := prev
 	for _, p := range plugins {
 		if p.Transform == nil {
 			continue

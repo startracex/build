@@ -253,7 +253,7 @@ func TestTransformPluginMapsChain(t *testing.T) {
 				},
 			})
 		}
-		code, m, err := plugin.RunTransform(plugins, plugin.HookCtx{}, source, source, "id")
+		code, m, err := plugin.RunTransform(plugins, plugin.HookCtx{}, source, source, "id", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -263,5 +263,44 @@ func TestTransformPluginMapsChain(t *testing.T) {
 		if mapJSON := m.JSON(); !strings.Contains(mapJSON, wants[count-1]) {
 			t.Fatalf("chained map = %q, want mappings %q", mapJSON, wants[count-1])
 		}
+	}
+}
+
+// TestTransformPluginMapsComposeOntoExistingMap covers the other half of the chain contract:
+// the run starts from the map that already describes the code, so the result still points at the .ts source.
+func TestTransformPluginMapsComposeOntoExistingMap(t *testing.T) {
+	const source = `const a = "ORIGINAL";`
+	prev, err := sourcemap.ParseMap(`{"version":3,"sources":["src.ts"],"names":[],"mappings":"AAAA","sourcesContent":["const a = \"ORIGINAL\";"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugins := []plugin.Plugin{{
+		Transform: func(_ plugin.HookCtx, code, _ string) (string, *sourcemap.Map, error) {
+			m, err := sourcemap.ParseMap(`{"version":3,"sources":["input.js"],"names":[],"mappings":";AAAA"}`)
+			if err != nil {
+				return "", nil, err
+			}
+			return "// p\n" + code, m, nil
+		},
+	}}
+	code, m, err := plugin.RunTransform(plugins, plugin.HookCtx{}, source, source, "id", prev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(code, `"ORIGINAL"`) {
+		t.Fatalf("transform output lost the source:/n%s", code)
+	}
+	var raw struct {
+		Sources  []string `json:"sources"`
+		Mappings string   `json:"mappings"`
+	}
+	if err := json.Unmarshal([]byte(m.JSON()), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(raw.Sources) != 1 || raw.Sources[0] != "src.ts" {
+		t.Fatalf("sources = %v, want the source the previous map named", raw.Sources)
+	}
+	if raw.Mappings != ";AAAA" {
+		t.Fatalf("mappings = %q, want %q", raw.Mappings, ";AAAA")
 	}
 }

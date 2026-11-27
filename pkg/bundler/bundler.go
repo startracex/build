@@ -643,28 +643,25 @@ func manifestOutput(out OutputOptions, manifest map[string]string) []Output {
 }
 
 // runTransform applies plugin transforms and reports whether the text changed.
-// A plugin map composes onto the transpile map; without one the transpile map is retained.
+// The chain composes onto the transpile map, so the module keeps pointing at its source.
 func (b *bundler) runTransform(id, sourceText, code string, mapData *sourcemap.Map) (string, *sourcemap.Map, bool, error) {
 	if len(b.opts.Plugins) == 0 {
 		return code, mapData, false, nil
 	}
 	hookCtx := plugin.HookCtx{Context: b.ctx}
-	out, outMap, err := plugin.RunTransform(b.opts.Plugins, hookCtx, code, sourceText, id)
+	out, outMap, err := plugin.RunTransform(b.opts.Plugins, hookCtx, code, sourceText, id, mapData)
 	if err != nil {
 		return "", nil, false, err
 	}
-	if out == code && outMap.IsZero() {
+	// The run hands back the map it was given when no hook supplied one, so an unchanged pointer means neither the text nor the map moved.
+	if out == code && outMap == mapData {
 		return code, mapData, false, nil
 	}
-	if !outMap.IsZero() {
-		if !mapData.IsZero() {
-			mapData = sourcemap.Compose(mapData, outMap, sourceText)
-		} else {
-			// A verbatim module has no transpile map, so only the file name needs retargeting.
-			mapData = sourcemap.RetargetSourceMap(outMap, "", id, sourceText, "", "")
-		}
+	if mapData.IsZero() && !outMap.IsZero() {
+		// A verbatim module has no transpile map, so only the file name needs retargeting.
+		outMap = sourcemap.RetargetSourceMap(outMap, "", id, sourceText, "", "")
 	}
-	return out, mapData, out != code, nil
+	return out, outMap, out != code, nil
 }
 
 // specifiersFromCode lists emitted imports; plugin output is checked so a syntax error cannot silently drop imports.
