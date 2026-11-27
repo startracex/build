@@ -18,6 +18,28 @@ func TestApplyEditsSortsInPlace(t *testing.T) {
 	}
 }
 
+// TestApplyEditsKeepsInsertionOrder pins the contract that insertions at one offset apply in the order
+// they were written, which is how a page gains a tag and an attribute at the same point. It also
+// rejects a comparator that breaks ties by descending end, the way pkg/link does for its own edits.
+func TestApplyEditsKeepsInsertionOrder(t *testing.T) {
+	const n = 32
+	edits := make([]Edit, 0, n)
+	want := "xy"
+	for i := 0; i < n; i++ {
+		text := string(rune('A' + i))
+		edits = append(edits, Edit{Start: 2, End: 2, Text: text})
+		want += text
+	}
+	want += "z"
+	out, err := ApplyEdits("xyz", edits)
+	if err != nil {
+		t.Fatalf("ApplyEdits: %v", err)
+	}
+	if out != want {
+		t.Fatalf("out = %q, want %q", out, want)
+	}
+}
+
 func TestApplyEditsRejectsMalformedLists(t *testing.T) {
 	cases := []struct {
 		name  string

@@ -429,6 +429,33 @@ func TestHTMLEntryDefaultsToAppMode(t *testing.T) {
 	}
 }
 
+// TestHTMLEntryHandlesSelfClosingTags checks that <img /> and <link /> are found like any other tag:
+// the tokenizer reports them as self-closing, not as start tags.
+func TestHTMLEntryHandlesSelfClosingTags(t *testing.T) {
+	dir := htmlProject(t, map[string]string{
+		"index.html": `<html><head><link href="./a.css" rel="stylesheet" /></head><body>` +
+			`<img src="./logo.png" /><script type="module" src="./main.ts" /></body></html>`,
+		"main.ts":  "export const v = 1;\n",
+		"a.css":    ".a { color: red; }\n",
+		"logo.png": "PNG",
+	})
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.html")},
+		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := pageFiles(t, result)["index.html"]
+	if !strings.Contains(page, `href="./assets/a-`) || !strings.Contains(page, `src="./assets/logo-`) {
+		t.Fatalf("self-closing tags not rewritten:\n%s", page)
+	}
+	if strings.Count(page, "/>") != 3 {
+		t.Fatalf("self-closing form not preserved:\n%s", page)
+	}
+}
+
 // TestHTMLEntryUsesAssetLayout checks the Vite layout a page build defaults to: scripts, chunks, and
 // assets under assets/ with a content hash, pages keeping their own directory, and no source mirror.
 func TestHTMLEntryUsesAssetLayout(t *testing.T) {

@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/urfave/cli/v2"
 )
 
 func TestCLIWritesBundle(t *testing.T) {
@@ -735,6 +737,37 @@ func TestCLIHTMLEntrySingleBundle(t *testing.T) {
 	}
 	if _, err := os.Stat(bundle); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestCLIOptionsAfterEntry checks that an option written after the entry still counts as an option,
+// since "build index.html --outdir dist" is the shape people reach for first.
+func TestCLIOptionsAfterEntry(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.html"), `<!doctype html><html><body><script type="module" src="./main.ts"></script></body></html>`)
+	writeFile(t, filepath.Join(dir, "main.ts"), "export const n = 1;\n")
+	t.Chdir(dir)
+	out := filepath.Join(dir, "dist")
+	if err := run([]string{"index.html", "--outdir", out, "--minify"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "index.html")); err != nil {
+		t.Fatalf("option after the entry was not read: %v", err)
+	}
+}
+
+// TestHoistFlagsKeepsOrder checks the two orders that matter: options stay in the order written, since
+// repeated output paths are aligned from the right, and so do entries.
+func TestHoistFlagsKeepsOrder(t *testing.T) {
+	flags := []cli.Flag{
+		&cli.StringSliceFlag{Name: "outdir", Aliases: []string{"d"}},
+		&cli.StringFlag{Name: "mode"},
+		&cli.BoolFlag{Name: "minify"},
+	}
+	got := hoistFlags(flags, []string{"a.ts", "-d", "one", "--minify", "b.ts", "--mode=app", "--", "-c.ts"})
+	want := []string{"-d", "one", "--minify", "--mode=app", "a.ts", "b.ts", "-c.ts"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("hoist = %q, want %q", got, want)
 	}
 }
 

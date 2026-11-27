@@ -16,7 +16,7 @@ GOPROXY=direct go install github.com/startracex/build/cmd/build@latest
 
 ## Usage
 
-With no input files, `build` looks for `tsconfig.json` the way `tsc` does. `-p` accepts that file, or a directory that contains it. The build emits one JavaScript file per module unless an output path is given.
+With no input files, `build` looks for `tsconfig.json` the way `tsc` does. `-p` accepts that file, or a directory that contains it. The build emits one JavaScript file per module unless an output path is given. Options may come before or after the entries.
 
 ```bash
 build
@@ -220,8 +220,22 @@ The compiler options that change the output are read from `tsconfig.json`. They 
 | --- | --- |
 | `./x.txt?raw` | Default export is the file text. |
 | `./x.png?url` | File copied with content hash in the name; default export is the URL. |
-| `./x.css` | App: CSS modules reachable from an entry are concatenated into one stylesheet per entry, and a page links it. Lib: files are copied. |
+| `./x.css` | App: CSS modules reachable from an entry are concatenated into one stylesheet per entry, and a page links it. Lib: files are copied. Both are rewritten first — see [CSS](#css). |
 | Other static assets | Treated like `?url` (hashed). |
+
+### CSS
+
+A stylesheet is parsed with [`tdewolff/parse`](https://github.com/tdewolff/parse), and only the URLs the build owns change: every other byte stays as written, the way the HTML entry keeps its source.
+
+- `url(...)` pointing at a local file is emitted as a hashed asset and rewritten relative to the stylesheet's own output location. Remote URLs, root-relative `/...` paths, `#fragments`, and `data:` URLs are left alone; a `?query` or `#fragment` on a local URL survives the rewrite.
+- A local `@import` is inlined, recursively, with the `@charset` of the imported file dropped. A condition becomes the matching wrapper, outermost first: `layer(base)` → `@layer base { }`, `supports(...)` → `@supports (...) { }`, anything else → `@media ... { }`. A remote import is left as written.
+- The concatenation follows the module's import order, not file names, so a later import still wins the cascade.
+- `--minify` shrinks the emitted stylesheet, and every `<style>` body in a page, with [`tdewolff/minify`](https://github.com/tdewolff/minify).
+- The same treatment applies to a `<link rel="stylesheet">` a page carries and to each `<style>` body, whose `url()` and `@import` resolve from the page's directory.
+
+A local `@import` that cannot be read, or one that loops, fails the build rather than leaving a URL the output cannot resolve.
+
+Not done here: preprocessors (`.scss`, `.sass`, `.less` are copied, not compiled), CSS Modules (`.module.css` is not scoped), PostCSS configs, and inlining small assets as data URLs.
 
 ### App multi-entry and splitting
 
@@ -319,8 +333,7 @@ result, err := bundler.Build(context.Background(), bundler.Options{
 
 - Full Rollup plugin surface (`renderChunk`, watch hooks, …)
 - `import.meta.url` / `import.meta.env` rewriting
-- CSS Modules / PostCSS / style injection into JS (app CSS is concatenated; `?url` assets are content-hashed)
-- `url()` inside a `<style>` block of an HTML entry (only attribute URLs are rewritten)
+- CSS Modules / PostCSS / Sass / Less compilation / style injection into JS (app CSS is concatenated; `?url` assets are content-hashed)
 - `modulepreload` links for an entry chunk's static imports
 - Dynamic CJS factories (`__commonJS`) keep the whole factory body
 - Type-checking a single-file app bundle (library declarations use the checker)

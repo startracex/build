@@ -17,9 +17,10 @@ type Edit struct {
 }
 
 // ApplyEdits applies ordered, non-overlapping edits to src. The list is sorted in place first, so
-// callers may pass edits in any order; malformed ranges are an error.
+// callers may pass edits in any order; malformed ranges are an error. Ties keep their written order,
+// so two insertions at one offset both land, in the order the caller appended them.
 func ApplyEdits(src string, edits []Edit) (string, error) {
-	slices.SortFunc(edits, func(a, b Edit) int {
+	slices.SortStableFunc(edits, func(a, b Edit) int {
 		if a.Start != b.Start {
 			return cmp.Compare(a.Start, b.Start)
 		}

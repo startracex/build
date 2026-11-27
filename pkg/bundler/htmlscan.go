@@ -65,7 +65,7 @@ func (s *htmlScanner) next() (htmlTag, bool) {
 			}
 			continue
 		}
-		if tokenType != html.StartTagToken {
+		if tokenType != html.StartTagToken && tokenType != html.SelfClosingTagToken {
 			continue
 		}
 		tag := parseTag(raw, start)

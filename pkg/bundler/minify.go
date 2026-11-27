@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/startracex/build/pkg/css"
 	"github.com/startracex/build/pkg/minify"
 	"github.com/startracex/build/pkg/modpath"
 	"github.com/startracex/build/pkg/sourcemap"
@@ -23,6 +24,14 @@ func (b *bundler) minifyFiles(result *Result) error {
 	}
 	for i := range result.Files {
 		file := &result.Files[i]
+		if modpath.LowerExt(file.Path) == ".css" {
+			shrunk, err := css.Minify(file.Data)
+			if err != nil {
+				return fmt.Errorf("minify %s: %w", file.Path, err)
+			}
+			file.Data = shrunk
+			continue
+		}
 		if !modpath.IsJavaScriptOutput(file.Path) {
 			continue
 		}

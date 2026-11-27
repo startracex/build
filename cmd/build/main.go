@@ -67,7 +67,53 @@ func run(args []string, stderr, stdout io.Writer) error {
 		ExitErrHandler: func(*cli.Context, error) {},
 		Action:         action,
 	}
-	return app.Run(append([]string{"build"}, args...))
+	return app.Run(append([]string{"build"}, hoistFlags(app.Flags, args)...))
+}
+
+// hoistFlags moves options ahead of the entries. The CLI stops reading options at the first entry,
+// so "build index.html --outdir dist" would otherwise take --outdir for another entry. Options keep
+// their order among themselves, and so do entries, which is what repeatable output paths rely on.
+func hoistFlags(flags []cli.Flag, args []string) []string {
+	valued := map[string]bool{}
+	for _, flag := range flags {
+		switch flag.(type) {
+		case *cli.BoolFlag:
+		default:
+			for _, name := range flag.Names() {
+				valued[name] = true
+			}
+		}
+	}
+	options := make([]string, 0, len(args))
+	var entries []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			entries = append(entries, args[i+1:]...)
+			break
+		}
+		if len(arg) < 2 || arg[0] != '-' {
+			entries = append(entries, arg)
+			continue
+		}
+		options = append(options, arg)
+		name, carriesValue := optionName(arg)
+		if !carriesValue && valued[name] && i+1 < len(args) {
+			i++
+			options = append(options, args[i])
+		}
+	}
+	return append(options, entries...)
+}
+
+// optionName returns the name an option token refers to, and whether the token already carries its
+// value as in "--outdir=dist".
+func optionName(arg string) (string, bool) {
+	name := strings.TrimLeft(arg, "-")
+	if eq := strings.IndexByte(name, '='); eq >= 0 {
+		return name[:eq], true
+	}
+	return name, false
 }
 
 // resolveMode reads --mode; an empty value keeps layout derived from output paths.

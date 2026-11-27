@@ -30,9 +30,12 @@ type Unit struct {
 	Kind     Kind
 	JSModule string // synthetic ESM for the importer
 	OutRel   string // relative emit path
-	Source   string // absolute source path
-	Text     string // for raw
-	Data     []byte
+	// Rel is the source-relative name the output path was rendered from, kept so a caller that
+	// rewrites the content can render the name again with a hash of the text it actually writes.
+	Rel    string
+	Source string // absolute source path
+	Text   string // for raw
+	Data   []byte
 }
 
 // Query holds ?raw / ?url flags from an import specifier.
@@ -131,6 +134,7 @@ func Load(fs vfs.FS, abs string, kind Kind, rootDir, publicPath, assetFileNames 
 		}
 	}
 	rel = tspath.NormalizeSlashes(rel)
+	sourceRel := rel
 	switch {
 	case assetFileNames != "":
 		hash := ""
@@ -148,7 +152,7 @@ func Load(fs vfs.FS, abs string, kind Kind, rootDir, publicPath, assetFileNames 
 	case kind == URL || (kind != Raw && kind != CSS):
 		rel = hashedRel(rel, data)
 	}
-	au := &Unit{Kind: kind, Source: abs, Data: data, OutRel: rel}
+	au := &Unit{Kind: kind, Source: abs, Data: data, OutRel: rel, Rel: sourceRel}
 	var js string
 	switch kind {
 	case Raw:

@@ -2,13 +2,15 @@ package bundler
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/startracex/build/pkg/asset"
+	"github.com/startracex/build/pkg/css"
 	"github.com/startracex/build/pkg/filepath"
 	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/build/pkg/output"
+	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/vfs"
 )
 
@@ -19,9 +21,17 @@ type htmlPage struct {
 	path string
 	src  string
 	refs []htmlRef
+	// styles are the <style> bodies, which are CSS the build rewrites in place.
+	styles []htmlStyle
 	// headEnd is where </head> starts, or 0 when the page closes the head implicitly. A stylesheet
 	// the page's scripts imported is linked there, the way Vite appends the tag it injects.
 	headEnd int
+}
+
+// htmlStyle is one <style> body: the CSS text and the range it occupies in the page source.
+type htmlStyle struct {
+	body htmlRange
+	text string
 }
 
 // refKind tells emitPages how to resolve a reference.
@@ -65,12 +75,6 @@ type srcsetItem struct {
 
 // htmlRange is a byte range in the page source.
 type htmlRange struct {
-	start, end int
-}
-
-// htmlEdit replaces a byte range with text; an empty range inserts.
-type htmlEdit struct {
-	text       string
 	start, end int
 }
 
@@ -166,12 +170,25 @@ func parseHTMLPage(fs vfs.FS, pagePath string) (*htmlPage, error) {
 			}
 		case "link":
 			page.refs = append(page.refs, linkRefs(dir, tag)...)
+		case "style":
+			if styleIsCSS(tag) && strings.TrimSpace(tag.text) != "" {
+				page.styles = append(page.styles, htmlStyle{body: tag.body, text: tag.text})
+			}
 		default:
 			page.refs = append(page.refs, assetRefs(dir, tag)...)
 		}
 	}
 	page.headEnd = scan.headEnd
 	return page, nil
+}
+
+// styleIsCSS reports whether a <style> tag holds plain CSS rather than a preprocessor block.
+func styleIsCSS(tag htmlTag) bool {
+	switch strings.ToLower(strings.TrimSpace(tag.attrValue("type"))) {
+	case "", "text/css":
+		return true
+	}
+	return false
 }
 
 // scriptRef reports the module a script tag loads, or nil when the tag is not JavaScript the build owns.
@@ -347,7 +364,11 @@ func (b *bundler) emitPages(result *Result) error {
 		if err != nil {
 			return err
 		}
-		result.Files = append(result.Files, Output{Path: out, Data: applyPageEdits(page.src, edits)})
+		text, err := sourcemap.ApplyEdits(page.src, edits)
+		if err != nil {
+			return fmt.Errorf("%s: %w", page.path, err)
+		}
+		result.Files = append(result.Files, Output{Path: out, Data: text})
 		result.Manifest[filepath.ToSlash(page.path)] = out
 		b.sources[filepath.ToSlash(page.path)] = out
 	}
@@ -363,8 +384,8 @@ type pageWriter struct {
 }
 
 // pageEdits resolves every reference on one page to the edits that point it at the output.
-func (w *pageWriter) pageEdits(page *htmlPage, dir string) ([]htmlEdit, error) {
-	var edits []htmlEdit
+func (w *pageWriter) pageEdits(page *htmlPage, dir string) ([]sourcemap.Edit, error) {
+	var edits []sourcemap.Edit
 	var links []string
 	linked := map[string]bool{}
 	for _, ref := range page.refs {
@@ -378,10 +399,10 @@ func (w *pageWriter) pageEdits(page *htmlPage, dir string) ([]htmlEdit, error) {
 			if ref.kind == refInline {
 				// The body became a file, so the tag keeps its attributes and gains a src.
 				edits = append(edits,
-					htmlEdit{start: ref.insertAt, end: ref.insertAt, text: " src=" + quoteAttr(url)},
-					htmlEdit{start: ref.body.start, end: ref.body.end})
+					sourcemap.Edit{Start: ref.insertAt, End: ref.insertAt, Text: " src=" + quoteAttr(url)},
+					sourcemap.Edit{Start: ref.body.start, End: ref.body.end})
 			} else {
-				edits = append(edits, htmlEdit{start: ref.start, end: ref.end, text: escapeAttrValue(url)})
+				edits = append(edits, sourcemap.Edit{Start: ref.start, End: ref.end, Text: escapeAttrValue(url)})
 			}
 			// A stylesheet the entry imported has no tag of its own, so the page has to carry one.
 			if css := w.entryCSS(ref.id); css != "" && !linked[css] {
@@ -393,13 +414,13 @@ func (w *pageWriter) pageEdits(page *htmlPage, dir string) ([]htmlEdit, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", page.path, err)
 			}
-			edits = append(edits, htmlEdit{start: ref.start, end: ref.end, text: escapeAttrValue(relativeURL(dir, out))})
+			edits = append(edits, sourcemap.Edit{Start: ref.start, End: ref.end, Text: escapeAttrValue(relativeURL(dir, out))})
 		case refAsset:
 			out, err := w.asset(ref.abs, asset.URL)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", page.path, err)
 			}
-			edits = append(edits, htmlEdit{start: ref.start, end: ref.end, text: escapeAttrValue(relativeURL(dir, out))})
+			edits = append(edits, sourcemap.Edit{Start: ref.start, End: ref.end, Text: escapeAttrValue(relativeURL(dir, out))})
 		case refSrcset:
 			parts := make([]string, 0, len(ref.items))
 			for _, item := range ref.items {
@@ -416,21 +437,43 @@ func (w *pageWriter) pageEdits(page *htmlPage, dir string) ([]htmlEdit, error) {
 				}
 				parts = append(parts, url)
 			}
-			edits = append(edits, htmlEdit{start: ref.start, end: ref.end, text: strings.Join(parts, ", ")})
+			edits = append(edits, sourcemap.Edit{Start: ref.start, End: ref.end, Text: strings.Join(parts, ", ")})
 		}
+	}
+	if err := w.styleEdits(page, dir, &edits); err != nil {
+		return nil, err
 	}
 	edits = append(edits, linkEdits(page, links)...)
 	return edits, nil
 }
 
+// styleEdits rewrites each <style> body: a local @import is inlined and every URL the build owns is
+// pointed at its emitted copy, so an inline block keeps working after the page moves.
+func (w *pageWriter) styleEdits(page *htmlPage, dir string, edits *[]sourcemap.Edit) error {
+	for _, block := range page.styles {
+		// The page writer emits the files itself, since it runs after the asset pass.
+		text, err := w.b.processCSS(block.text, page.path, filepath.Join(dir, "style.css"), map[string]bool{}, w.urlResolver(dir))
+		if err != nil {
+			return fmt.Errorf("%s: <style>: %w", page.path, err)
+		}
+		if w.b.opts.Minify {
+			if shrunk, err := css.Minify(text); err == nil {
+				text = shrunk
+			}
+		}
+		*edits = append(*edits, sourcemap.Edit{Start: block.body.start, End: block.body.end, Text: text})
+	}
+	return nil
+}
+
 // entryCSS returns the stylesheet emitted for an app entry, or "" when its modules import no CSS.
 func (w *pageWriter) entryCSS(id string) string {
-	return w.b.entryCSS[w.b.output.OutDir][id]
+	return w.b.entryCSS[w.b.outputRoot()][id]
 }
 
 // linkEdits puts the stylesheet links before </head>. A page that closes its head on a line of its own
 // keeps that layout, and a page written on one line gets the tags straight before the close tag.
-func linkEdits(page *htmlPage, urls []string) []htmlEdit {
+func linkEdits(page *htmlPage, urls []string) []sourcemap.Edit {
 	if len(urls) == 0 || page.headEnd <= 0 {
 		return nil
 	}
@@ -441,13 +484,17 @@ func linkEdits(page *htmlPage, urls []string) []htmlEdit {
 	lineStart := strings.LastIndexByte(page.src[:page.headEnd], '\n') + 1
 	indent := page.src[lineStart:page.headEnd]
 	if strings.TrimLeft(indent, " \t") == "" {
-		return []htmlEdit{{start: lineStart, end: lineStart, text: indent + tags.String() + "\n"}}
+		return []sourcemap.Edit{{Start: lineStart, End: lineStart, Text: indent + tags.String() + "\n"}}
 	}
-	return []htmlEdit{{start: page.headEnd, end: page.headEnd, text: tags.String()}}
+	return []sourcemap.Edit{{Start: page.headEnd, End: page.headEnd, Text: tags.String()}}
 }
 
 // asset copies one file the page references and returns its output path, emitting it once.
+// A stylesheet is rewritten rather than copied, so the URLs inside it survive the move.
 func (w *pageWriter) asset(abs string, kind asset.Kind) (string, error) {
+	if kind == asset.CSS {
+		return w.style(abs)
+	}
 	unit, _, err := asset.Load(w.b.fs, abs, kind, w.b.rootDir, w.b.output.PublicPath, w.b.output.AssetFileNames)
 	if err != nil {
 		return "", err
@@ -461,6 +508,55 @@ func (w *pageWriter) asset(abs string, kind asset.Kind) (string, error) {
 	return out, nil
 }
 
+// style writes a stylesheet the page links, rewriting its URLs for its own output location and
+// emitting the files those URLs name.
+func (w *pageWriter) style(abs string) (string, error) {
+	unit, _, err := asset.Load(w.b.fs, abs, asset.CSS, w.b.rootDir, w.b.output.PublicPath, w.b.output.AssetFileNames)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(w.outRoot, filepath.FromSlash(filepath.Dir(unit.OutRel)))
+	if w.b.output.AssetFileNames != "" {
+		// The pattern carries a hash, so the directory is read from it before the text is final.
+		dir = filepath.Dir(w.b.stylePatternName(unit.Rel, "", w.outRoot))
+	}
+	seen := map[string]bool{modpath.ModuleID(unit.Source): true}
+	text, err := w.b.processCSS(string(unit.Data), unit.Source, filepath.Join(dir, "style.css"), seen, w.urlResolver(dir))
+	if err != nil {
+		return "", err
+	}
+	out := filepath.Join(w.outRoot, filepath.FromSlash(unit.OutRel))
+	if w.b.output.AssetFileNames != "" {
+		out = w.b.stylePatternName(unit.Rel, output.ContentHash(text), w.outRoot)
+	}
+	if !w.emitted[out] {
+		w.result.Files = append(w.result.Files, Output{Path: out, Data: text})
+		w.result.Manifest[filepath.ToSlash(unit.Source)] = out
+		w.emitted[out] = true
+	}
+	return out, nil
+}
+
+// urlResolver emits the file one stylesheet URL names and returns the URL to reach it from dir.
+func (w *pageWriter) urlResolver(dir string) styleResolver {
+	return func(abs, suffix string) (string, error) {
+		unit, _, err := asset.Load(w.b.fs, abs, asset.URL, w.b.rootDir, w.b.output.PublicPath, w.b.output.AssetFileNames)
+		if err != nil {
+			return "", err
+		}
+		if w.b.output.PublicPath != "" {
+			return asset.JoinPublicPath(w.b.output.PublicPath, unit.OutRel) + suffix, nil
+		}
+		out := filepath.Join(w.outRoot, filepath.FromSlash(unit.OutRel))
+		if !w.emitted[out] {
+			w.result.Files = append(w.result.Files, Output{Path: out, Data: string(unit.Data)})
+			w.result.Manifest[filepath.ToSlash(unit.Source)] = out
+			w.emitted[out] = true
+		}
+		return relativeURL(dir, out) + suffix, nil
+	}
+}
+
 // pageRel returns the output-relative path of a page, falling back to its base name outside the root.
 func (b *bundler) pageRel(path string) string {
 	root := b.rootDir
@@ -471,27 +567,6 @@ func (b *bundler) pageRel(path string) string {
 		return rel
 	}
 	return filepath.Base(path)
-}
-
-// applyPageEdits splices the replacements into the source, leaving every other byte as it was.
-func applyPageEdits(src string, edits []htmlEdit) string {
-	if len(edits) == 0 {
-		return src
-	}
-	sort.SliceStable(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
-	var out strings.Builder
-	out.Grow(len(src))
-	last := 0
-	for _, edit := range edits {
-		if edit.start < last || edit.end < edit.start {
-			continue
-		}
-		out.WriteString(src[last:edit.start])
-		out.WriteString(edit.text)
-		last = edit.end
-	}
-	out.WriteString(src[last:])
-	return out.String()
 }
 
 // relativeURL links to from a file in fromDir, always with a leading ./ so it reads as relative.

@@ -243,7 +243,9 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 
 	result := &Result{Files: files, Manifest: manifest, entry: entryJS}
 	for _, e := range entries {
-		b.emitEntryCSS(result, entryOut[e], e)
+		if err := b.emitEntryCSS(result, entryOut[e], e); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }

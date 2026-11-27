@@ -197,12 +197,17 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 		if err != nil {
 			return nil, err
 		}
-		b.emitAssetFiles(result)
-		// Only single-file output emits entry CSS here; split builds do it in emitSplit.
+		// Only single-file output emits entry CSS here; split builds do it in emitSplit. Entry CSS runs
+		// before the asset files so the URLs it rewrites are part of the emitted set.
 		if b.outMode == ModeApp && outputs[0].OutDir == "" {
 			for _, root := range roots {
-				b.emitEntryCSS(result, outputs[0].OutFile, root)
+				if err := b.emitEntryCSS(result, outputs[0].OutFile, root); err != nil {
+					return nil, err
+				}
 			}
+		}
+		if err := b.emitAssetFiles(result); err != nil {
+			return nil, err
 		}
 		result.Sources = b.sources
 		// Pages join the file set before the hook runs, so a plugin can rewrite a page and the manifest lists it.
@@ -245,7 +250,9 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 				if jsOut == "" && out.OutDir != "" {
 					jsOut = filepath.Join(out.OutDir, filepath.Base(modpath.JavascriptOutputAbs(root)))
 				}
-				b.emitEntryCSS(sub, jsOut, root)
+				if err := b.emitEntryCSS(sub, jsOut, root); err != nil {
+					return nil, err
+				}
 			}
 		}
 		merged.Files = append(merged.Files, sub.Files...)
@@ -259,8 +266,10 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 	}
 	prevOutput := b.output
 	b.output = outputs[0]
-	b.emitAssetFiles(merged)
-	err = b.emitPages(merged)
+	err = b.emitAssetFiles(merged)
+	if err == nil {
+		err = b.emitPages(merged)
+	}
 	b.output = prevOutput
 	if err != nil {
 		return nil, err
@@ -666,16 +675,27 @@ func (b *bundler) loadAsset(abs string, kind asset.Kind) error {
 	return nil
 }
 
-func (b *bundler) emitAssetFiles(result *Result) {
+// emitAssetFiles writes the assets the graph loaded. A stylesheet is rewritten first, since the URLs
+// inside it name more assets, and only then is everything written.
+func (b *bundler) emitAssetFiles(result *Result) error {
 	if result.Manifest == nil {
 		result.Manifest = map[string]string{}
 	}
-	outRoot := b.output.OutDir
-	if outRoot == "" && b.output.OutFile != "" {
-		outRoot = filepath.Dir(b.output.OutFile)
+	outRoot := b.outputRoot()
+	if b.outMode != ModeApp {
+		for _, id := range b.sortedAssetIDs() {
+			if au := b.assets[id]; au.Kind == asset.CSS {
+				if _, err := b.emitStyleFile(result, au, outRoot, b.styleURL(outRoot)); err != nil {
+					return err
+				}
+			}
+		}
 	}
-	for _, au := range b.assets {
-		if au.Kind == asset.CSS && b.outMode == ModeApp {
+	// A second pass over a fresh key list, so the assets the stylesheets just registered are included.
+	for _, id := range b.sortedAssetIDs() {
+		au := b.assets[id]
+		if au.Kind == asset.CSS {
+			// App mode concatenates the CSS into the entry stylesheet; the rest was written above.
 			continue
 		}
 		if au.Kind == asset.Raw {
@@ -686,6 +706,18 @@ func (b *bundler) emitAssetFiles(result *Result) {
 		result.Files = append(result.Files, Output{Path: dest, Data: string(au.Data)})
 		result.Manifest[au.Source] = dest
 	}
+	return nil
+}
+
+// outputRoot returns the directory outputs are written under.
+func (b *bundler) outputRoot() string {
+	if b.output.OutDir != "" {
+		return b.output.OutDir
+	}
+	if b.output.OutFile != "" {
+		return filepath.Dir(b.output.OutFile)
+	}
+	return ""
 }
 
 func manifestOutput(out OutputOptions, manifest map[string]string) []Output {
