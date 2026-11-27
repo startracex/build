@@ -105,6 +105,8 @@ type Options struct {
 	Conditions []string
 	// Drop removes console.* calls and/or debugger statements ("console", "debugger").
 	Drop []string
+	// Minify shrinks every emitted JavaScript file and keeps its source map aligned.
+	Minify bool
 	// Entries lists root files; the first is the primary entry, and library mode emits every root and its imported modules.
 	Entries []string
 	// External package names or specifiers are left as import/require calls.
@@ -208,6 +210,9 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 		if err := applyGenerateBundle(opts.Plugins, hookCtx, result); err != nil {
 			return nil, err
 		}
+		if err := b.minifyFiles(result); err != nil {
+			return nil, err
+		}
 		result.Sources = b.sources
 		return result.finishResult(write)
 	}
@@ -244,6 +249,9 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 	b.output = prevOutput
 	hookCtx := plugin.HookCtx{Context: ctx}
 	if err := applyGenerateBundle(opts.Plugins, hookCtx, merged); err != nil {
+		return nil, err
+	}
+	if err := b.minifyFiles(merged); err != nil {
 		return nil, err
 	}
 	return merged.finishResult(write)

@@ -1364,7 +1364,7 @@ export const value = 7;
 		t.Fatalf("library map = %s", raw)
 	}
 	for _, file := range result.Files {
-		if !strings.HasPrefix(file.Path, out) {
+		if !strings.HasPrefix(file.Path, filepath.ToSlash(out)) {
 			t.Fatalf("output %s is outside %s", file.Path, out)
 		}
 	}

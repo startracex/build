@@ -51,6 +51,7 @@ func run(args []string, stderr, stdout io.Writer) error {
 			&cli.StringSliceFlag{Name: "alias", Usage: "import alias from=to (repeatable)"},
 			&cli.StringSliceFlag{Name: "define", Usage: "replace a free reference KEY=EXPR (repeatable)"},
 			&cli.StringSliceFlag{Name: "drop", Usage: "drop console calls or debugger statements (repeatable)"},
+			&cli.BoolFlag{Name: "minify", Usage: "shrink emitted JavaScript: drop trivia, compress, and rename bindings"},
 			&cli.BoolFlag{Name: "map", Usage: "write source maps; with --dts also writes .d.ts.map"},
 			&cli.BoolFlag{Name: "dts", Usage: "write .d.ts files for per-module output"},
 			&cli.StringSliceFlag{Name: "external", Usage: "package left unbundled (repeatable)"},
@@ -142,6 +143,7 @@ func action(c *cli.Context) error {
 		Alias:             alias,
 		Define:            define,
 		Drop:              c.StringSlice("drop"),
+		Minify:            c.Bool("minify"),
 		CacheDir:          c.String("cache-dir"),
 		RootDir:           c.String("root-dir"),
 

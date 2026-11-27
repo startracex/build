@@ -189,6 +189,7 @@ The compiler options that change the output are read from `tsconfig.json`. They 
 | `--alias` | Specifier prefix mapping `from=to` (repeatable). |
 | `--define` | Replace a free reference `KEY=EXPR` (repeatable). Keys are identifiers or dotted chains (`process.env.NODE_ENV`); values must be one JavaScript expression. |
 | `--drop` | `console` and/or `debugger` (repeatable). |
+| `--minify` | Shrink every emitted JavaScript file: drop trivia, compress, and rename local bindings. |
 | `--map` | Write source maps (alias `--sourcemap`); with `--dts` also writes `.d.ts.map`. |
 | `--dts` | Write `.d.ts` for per-module output. |
 | `--cache-dir` | Cache transpile results (key includes plugins/define/drop). |
@@ -238,6 +239,16 @@ Order: **transpile → Transform → define/drop (with branch fold) → link/wra
 - Every value is parsed before the build: an empty value, a statement, or invalid syntax fails with the key name instead of reaching the output. Values that are not a primary expression are parenthesized where they are substituted.
 - `drop=console` removes `console.*` calls and drops their arguments' side effects; `drop=debugger` removes `debugger` statements. A call in a statement position disappears, one inside an expression becomes `void 0` (so the surrounding expression still evaluates to `undefined`). A removed statement in a single-statement slot, such as `if (x) console.log(y)`, becomes `{}`, and a deletion that would join the next line through automatic semicolon insertion keeps a `;`.
 - Constant branches are folded after the replacement, one nesting level per pass: `if (false)`, `if (true)`, `false && x`, `true || x`. A folded branch keeps its statements at their original offsets, so the body's mappings survive; a multi-statement body stays inside a plain block to preserve indentation and scope.
+
+### Minify
+
+`--minify` runs after linking, on the emitted text of every JavaScript file (`Options.Minify` in the library API). It is a small terser-style pipeline over the TypeScript parser, not a text transform:
+
+- **Print**: the token stream is reprinted without trivia. String, regular-expression, and template contents are copied byte for byte, so an escape or a regex class can never be mangled. A space is kept only where two tokens would otherwise merge (`a+ +b`, `a/ /re/`, `1 .toString()`), and a `;` is added wherever a line break was the only thing ending a statement.
+- **Compress**: unreachable statements, `debugger`, empty statements, and unwrapped blocks are dropped; adjacent `var`/`let`/`const` runs are merged; constant branches, arithmetic, string concatenation, and bitwise operators are folded; `true` becomes `!0`, `1000` becomes `1e3`, `0.5` becomes `.5`, and quotes are re-chosen to the shorter form. A fold that would lose a side effect is never taken.
+- **Mangle**: function- and block-scoped bindings are renamed through a base54 sequence (`a..z A..Z $ _`, then `aa`, `ba`, ...), most-referenced first. Exported and imported names, shorthand property keys (`{a}` becomes `{a:x}`), and destructuring keys keep the spelling the outside world sees. `--minify` also renames module-scope bindings, leaving only the names an `export` or an `import` spells out; a file that uses `with` or a direct `eval` is left alone entirely.
+
+Source maps stay usable: the minified map is composed with the map the linker produced, so a position in the minified file still resolves to the original source, and a `//# sourceMappingURL` comment survives.
 
 ### Source maps
 
