@@ -6,6 +6,7 @@ import (
 	"github.com/startracex/build/pkg/filepath"
 	"github.com/startracex/build/pkg/jsedit"
 	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/ast"
 	"github.com/startracex/tsgo/pkg/core"
 	"github.com/startracex/tsgo/pkg/parser"
@@ -92,11 +93,11 @@ func rewriteRelativeSpecifiers(src, fromAbs string, b *bundler, typescript bool)
 	if len(edits) == 0 {
 		return src, nil
 	}
-	js := make([]jsedit.Edit, len(edits))
+	js := make([]sourcemap.Edit, len(edits))
 	for i, e := range edits {
-		js[i] = jsedit.Edit{Start: e.start, End: e.end, Text: e.text}
+		js[i] = sourcemap.Edit{Start: e.start, End: e.end, Text: e.text}
 	}
-	return jsedit.ApplyEdits(src, js)
+	return sourcemap.ApplyEdits(src, js)
 }
 
 func specifierNodes(stmt *ast.Node) []*ast.Node {

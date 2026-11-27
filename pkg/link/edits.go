@@ -4,17 +4,17 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/build/pkg/sourcemap"
 )
 
 // sanitizeEdits sorts edits and drops any that overlap an earlier one. A pruned declaration can
 // contain rename edits; the removal wins so the rendered module stays valid instead of every edit
 // being rejected and the whole module body disappearing.
-func sanitizeEdits(edits []jsedit.Edit) []jsedit.Edit {
+func sanitizeEdits(edits []sourcemap.Edit) []sourcemap.Edit {
 	if len(edits) == 0 {
 		return nil
 	}
-	sorted := make([]jsedit.Edit, len(edits))
+	sorted := make([]sourcemap.Edit, len(edits))
 	copy(sorted, edits)
 	sort.SliceStable(sorted, func(i, j int) bool {
 		if sorted[i].Start != sorted[j].Start {
@@ -35,7 +35,7 @@ func sanitizeEdits(edits []jsedit.Edit) []jsedit.Edit {
 }
 
 // applyEdits applies sanitized edits to src.
-func applyEdits(src string, edits []jsedit.Edit) string {
+func applyEdits(src string, edits []sourcemap.Edit) string {
 	clean := sanitizeEdits(edits)
 	if len(clean) == 0 {
 		return src

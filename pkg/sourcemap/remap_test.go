@@ -3,8 +3,6 @@ package sourcemap
 import (
 	"encoding/json/v2"
 	"testing"
-
-	"github.com/startracex/build/pkg/jsedit"
 )
 
 func TestRemapEditsDeletionShiftsLines(t *testing.T) {
@@ -14,7 +12,7 @@ func TestRemapEditsDeletionShiftsLines(t *testing.T) {
 		{genLine: 1, genCol: 0, source: 0, srcLine: 1, srcCol: 0},
 		{genLine: 2, genCol: 0, source: 0, srcLine: 2, srcCol: 0},
 	})
-	out := RemapEdits(m, src, []jsedit.Edit{{Start: 5, End: 10, Text: ""}})
+	out := RemapEdits(m, src, []Edit{{Start: 5, End: 10, Text: ""}})
 	points := decodeAllPoints(mustMappings(t, out.JSON()))
 	if len(points) != 2 {
 		t.Fatalf("points = %+v", points)
@@ -36,7 +34,7 @@ func TestRemapEditsReplacementKeepsPoint(t *testing.T) {
 		{genLine: 0, genCol: 10, source: 0, srcLine: 0, srcCol: 10},
 		{genLine: 0, genCol: 17, source: 0, srcLine: 0, srcCol: 17},
 	})
-	out := RemapEdits(m, src, []jsedit.Edit{{Start: 10, End: 17, Text: "false"}})
+	out := RemapEdits(m, src, []Edit{{Start: 10, End: 17, Text: "false"}})
 	points := decodeAllPoints(mustMappings(t, out.JSON()))
 	if len(points) != 2 {
 		t.Fatalf("points = %+v", points)
@@ -55,7 +53,7 @@ func TestRemapEditsDropsDeletedPoints(t *testing.T) {
 		{genLine: 0, genCol: 0, source: 0, srcLine: 0, srcCol: 0},
 		{genLine: 1, genCol: 0, source: 0, srcLine: 1, srcCol: 0},
 	})
-	out := RemapEdits(m, src, []jsedit.Edit{{Start: 0, End: 8, Text: ""}})
+	out := RemapEdits(m, src, []Edit{{Start: 0, End: 8, Text: ""}})
 	points := decodeAllPoints(mustMappings(t, out.JSON()))
 	if len(points) != 1 || points[0].srcLine != 1 {
 		t.Fatalf("points = %+v", points)
@@ -67,9 +65,9 @@ func TestRemapEditsDropsDeletedPoints(t *testing.T) {
 
 func TestRemapEditsStagesChain(t *testing.T) {
 	src := "if (__DEV__) {\nlive();\n}\n"
-	first := []jsedit.Edit{{Start: 4, End: 11, Text: "true"}}
-	second := []jsedit.Edit{{Start: 0, End: 12, Text: ""}, {Start: 21, End: 22, Text: ""}}
-	step1, err := jsedit.ApplyEdits(src, first)
+	first := []Edit{{Start: 4, End: 11, Text: "true"}}
+	second := []Edit{{Start: 0, End: 12, Text: ""}, {Start: 21, End: 22, Text: ""}}
+	step1, err := ApplyEdits(src, first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +76,7 @@ func TestRemapEditsStagesChain(t *testing.T) {
 	})
 	for _, stage := range []struct {
 		src   string
-		edits []jsedit.Edit
+		edits []Edit
 	}{{src, first}, {step1, second}} {
 		m = RemapEdits(m, stage.src, stage.edits)
 	}
@@ -162,7 +160,7 @@ func TestRemapEditsCountsUTF16Columns(t *testing.T) {
 		{genLine: 0, genCol: 14, source: 0, srcLine: 0, srcCol: 14},
 	})
 	// Replacing the literal (8 bytes, 4 units) with "x" (3 bytes, 3 units) moves foo to column 13.
-	out := RemapEdits(m, src, []jsedit.Edit{{Start: 8, End: 16, Text: `"x"`}})
+	out := RemapEdits(m, src, []Edit{{Start: 8, End: 16, Text: `"x"`}})
 	points := decodeAllPoints(mustMappings(t, out.JSON()))
 	if len(points) != 2 {
 		t.Fatalf("points = %+v", points)

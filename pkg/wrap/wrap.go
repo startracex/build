@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
@@ -95,35 +96,35 @@ func stripESMExportsToAssignments(src string) string {
 	if file.Statements == nil {
 		return stripESMExportsLines(src)
 	}
-	var edits []jsedit.Edit
+	var edits []sourcemap.Edit
 	for _, stmt := range file.Statements.Nodes {
 		switch stmt.Kind {
 		case ast.KindExportAssignment:
 			ea := stmt.AsExportAssignment()
 			if ea.Expression == nil {
-				edits = append(edits, jsedit.Edit{Start: stmt.Pos(), End: stmt.End(), Text: ""})
+				edits = append(edits, sourcemap.Edit{Start: stmt.Pos(), End: stmt.End(), Text: ""})
 				continue
 			}
 			text := "exports.default = " + src[ea.Expression.Pos():ea.Expression.End()] + ";"
-			edits = append(edits, jsedit.Edit{Start: stmt.Pos(), End: stmt.End(), Text: text})
+			edits = append(edits, sourcemap.Edit{Start: stmt.Pos(), End: stmt.End(), Text: text})
 		case ast.KindExportDeclaration:
 			ed := stmt.AsExportDeclaration()
 			if ed.ModuleSpecifier != nil {
 				// Re-export from another module: drop (linker already inlined).
-				edits = append(edits, jsedit.Edit{Start: stmt.Pos(), End: stmt.End(), Text: ""})
+				edits = append(edits, sourcemap.Edit{Start: stmt.Pos(), End: stmt.End(), Text: ""})
 				continue
 			}
 			if ed.IsTypeOnly {
-				edits = append(edits, jsedit.Edit{Start: stmt.Pos(), End: stmt.End(), Text: ""})
+				edits = append(edits, sourcemap.Edit{Start: stmt.Pos(), End: stmt.End(), Text: ""})
 				continue
 			}
 			if ed.ExportClause == nil {
-				edits = append(edits, jsedit.Edit{Start: stmt.Pos(), End: stmt.End(), Text: ""})
+				edits = append(edits, sourcemap.Edit{Start: stmt.Pos(), End: stmt.End(), Text: ""})
 				continue
 			}
 			clause := ed.ExportClause.AsNamedExports()
 			if clause.Elements == nil {
-				edits = append(edits, jsedit.Edit{Start: stmt.Pos(), End: stmt.End(), Text: ""})
+				edits = append(edits, sourcemap.Edit{Start: stmt.Pos(), End: stmt.End(), Text: ""})
 				continue
 			}
 			var parts []string
@@ -145,7 +146,7 @@ func stripESMExportsToAssignments(src string) string {
 					parts = append(parts, fmt.Sprintf("exports[%q] = %s;", key, binding))
 				}
 			}
-			edits = append(edits, jsedit.Edit{Start: stmt.Pos(), End: stmt.End(), Text: strings.Join(parts, "\n")})
+			edits = append(edits, sourcemap.Edit{Start: stmt.Pos(), End: stmt.End(), Text: strings.Join(parts, "\n")})
 		case ast.KindFunctionDeclaration, ast.KindClassDeclaration, ast.KindVariableStatement:
 			if !ast.HasSyntacticModifier(stmt, ast.ModifierFlagsExport) {
 				continue
@@ -167,7 +168,7 @@ func stripESMExportsToAssignments(src string) string {
 				continue
 			}
 			// Strip `export` keyword; assign to exports after declaration when named.
-			edits = append(edits, jsedit.Edit{Start: modStart, End: modEnd, Text: ""})
+			edits = append(edits, sourcemap.Edit{Start: modStart, End: modEnd, Text: ""})
 			if ast.HasSyntacticModifier(stmt, ast.ModifierFlagsDefault) {
 				continue
 			}
@@ -176,13 +177,13 @@ func stripESMExportsToAssignments(src string) string {
 				continue
 			}
 			assign := fmt.Sprintf("\nexports.%s = %s;", name, name)
-			edits = append(edits, jsedit.Edit{Start: stmt.End(), End: stmt.End(), Text: assign})
+			edits = append(edits, sourcemap.Edit{Start: stmt.End(), End: stmt.End(), Text: assign})
 		}
 	}
 	if len(edits) == 0 {
 		return stripESMExportsLines(src)
 	}
-	out, err := jsedit.ApplyEdits(src, edits)
+	out, err := sourcemap.ApplyEdits(src, edits)
 	if err != nil {
 		return stripESMExportsLines(src)
 	}

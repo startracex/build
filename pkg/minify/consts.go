@@ -2,6 +2,7 @@ package minify
 
 import (
 	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
@@ -12,7 +13,7 @@ import (
 //
 // A module-scope declaration keeps const, matching oxc-minify: it is the shape
 // the module publishes, and reading the emitted file should still show it.
-func loosenConsts(src string) ([]jsedit.Edit, error) {
+func loosenConsts(src string) ([]sourcemap.Edit, error) {
 	file, err := parse(src)
 	if err != nil {
 		return nil, err
@@ -41,7 +42,7 @@ func loosenConsts(src string) ([]jsedit.Edit, error) {
 		}
 	}
 
-	var edits []jsedit.Edit
+	var edits []sourcemap.Edit
 	for _, list := range order {
 		if !loosable[list] || !ast.IsVarConst(list) {
 			continue
@@ -50,7 +51,7 @@ func loosenConsts(src string) ([]jsedit.Edit, error) {
 		if start < 0 || start+len("const") > len(src) || src[start:start+len("const")] != "const" {
 			continue
 		}
-		edits = append(edits, jsedit.Edit{Start: start, End: start + len("const"), Text: "let"})
+		edits = append(edits, sourcemap.Edit{Start: start, End: start + len("const"), Text: "let"})
 	}
 	return edits, nil
 }

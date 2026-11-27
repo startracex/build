@@ -1181,17 +1181,17 @@ func (m *esModule) requireExpr(mods map[string]*esModule, id string) string {
 }
 
 // requireEdits rewrites bundled require() calls in a module body emitted verbatim.
-func (m *esModule) requireEdits(mods map[string]*esModule) []jsedit.Edit {
+func (m *esModule) requireEdits(mods map[string]*esModule) []sourcemap.Edit {
 	if m.file == nil {
 		return nil
 	}
-	var edits []jsedit.Edit
+	var edits []sourcemap.Edit
 	m.walkRefs(m.file.AsNode(), nil, m.moduleScope(), func(r ref) {
 		if r.kind != refRequire || r.node == nil {
 			return
 		}
 		if text := m.requireExpr(mods, r.module); text != "" {
-			edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: text})
+			edits = append(edits, sourcemap.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: text})
 		}
 	})
 	return edits
@@ -2004,7 +2004,7 @@ func (m *esModule) renderBody(mods map[string]*esModule, helper string) string {
 		chunks = append(chunks, m.renderCJSBindings(mods, helper)...)
 	}
 	if !m.cjsWrapAll && m.file != nil && m.file.Statements != nil {
-		var edits []jsedit.Edit
+		var edits []sourcemap.Edit
 		for _, stmt := range m.file.Statements.Nodes {
 			edits = append(edits, m.statementEdits(mods, stmt)...)
 		}
@@ -2118,37 +2118,37 @@ func objectKeyText(name string) string {
 	return strconv.Quote(name)
 }
 
-func (m *esModule) statementEdits(mods map[string]*esModule, stmt *ast.Node) []jsedit.Edit {
+func (m *esModule) statementEdits(mods map[string]*esModule, stmt *ast.Node) []sourcemap.Edit {
 	if stmt.Pos() < 0 || stmt.End() <= stmt.Pos() {
 		return nil
 	}
 	if !m.keepStmt(stmt) {
 		// Keep leading trivia so removing a statement does not join its neighbours.
-		return []jsedit.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: ""}}
+		return []sourcemap.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: ""}}
 	}
 	if stmt.Kind == ast.KindExportAssignment {
 		exp := stmt.AsExportAssignment()
 		if exp.Expression == nil || exp.Expression.Kind == ast.KindIdentifier {
-			return []jsedit.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: ""}}
+			return []sourcemap.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: ""}}
 		}
 		loc := m.locals["default"]
 		if loc == nil || loc.final == "" {
-			return []jsedit.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: ""}}
+			return []sourcemap.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: ""}}
 		}
 		expr := m.renameSpan(exp.Expression.Pos(), exp.Expression.End())
-		return []jsedit.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: "const " + loc.final + " = " + strings.TrimSpace(expr) + ";"}}
+		return []sourcemap.Edit{{Start: jsedit.TokenStart(m.src, stmt), End: stmt.End(), Text: "const " + loc.final + " = " + strings.TrimSpace(expr) + ";"}}
 	}
-	var edits []jsedit.Edit
+	var edits []sourcemap.Edit
 	if loc := m.locals["default"]; loc != nil && loc.anonDecl && loc.stmt == stmt {
 		// An anonymous default declaration needs a name so stripping the export prefix leaves valid syntax.
 		if _, after, ok := stripExportSpan(m.src, stmt); ok && loc.final != "" {
 			if pos, ok := anonymousDeclNamePos(m.src, after, stmt.End()); ok {
-				edits = append(edits, jsedit.Edit{Start: pos, End: pos, Text: " " + loc.final})
+				edits = append(edits, sourcemap.Edit{Start: pos, End: pos, Text: " " + loc.final})
 			}
 		}
 	}
 	if start, end, ok := stripExportSpan(m.src, stmt); ok {
-		edits = append(edits, jsedit.Edit{Start: start, End: end, Text: ""})
+		edits = append(edits, sourcemap.Edit{Start: start, End: end, Text: ""})
 	}
 	edits = append(edits, m.objectPropStripEdits(stmt)...)
 	m.walkRefs(stmt, nil, m.moduleScope(), func(r ref) {
@@ -2164,7 +2164,7 @@ func (m *esModule) statementEdits(mods map[string]*esModule, stmt *ast.Node) []j
 			} else if final == r.node.Text() {
 				return
 			}
-			edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: text})
+			edits = append(edits, sourcemap.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: text})
 		case refLocalProp, refImportProp:
 			// x.prop keeps only the object reference here; the tree shaker handles the property.
 			final, ok := m.outputName(r.name)
@@ -2172,7 +2172,7 @@ func (m *esModule) statementEdits(mods map[string]*esModule, stmt *ast.Node) []j
 				return
 			}
 			if obj := objectIdent(r.node); obj != nil {
-				edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, obj), End: obj.End(), Text: final})
+				edits = append(edits, sourcemap.Edit{Start: jsedit.TokenStart(m.src, obj), End: obj.End(), Text: final})
 			}
 		case refNSProp:
 			imp := m.imports[r.name]
@@ -2183,23 +2183,23 @@ func (m *esModule) statementEdits(mods map[string]*esModule, stmt *ast.Node) []j
 				if imp.final != "" && imp.final != r.name {
 					obj := objectIdent(r.node)
 					if obj != nil {
-						edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, obj), End: obj.End(), Text: imp.final})
+						edits = append(edits, sourcemap.Edit{Start: jsedit.TokenStart(m.src, obj), End: obj.End(), Text: imp.final})
 					}
 				}
 				return
 			}
 			if final := m.propBinding(mods, imp, r.prop); final != "" {
-				edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: final})
+				edits = append(edits, sourcemap.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: final})
 			}
 		case refRequire:
 			if final := m.requireExpr(mods, r.module); final != "" {
-				edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: final})
+				edits = append(edits, sourcemap.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: final})
 			}
 		case refDynamic:
 			if r.external || r.module == "" {
 				return
 			}
-			edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: dynamicNamespace(mods, r.module)})
+			edits = append(edits, sourcemap.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: dynamicNamespace(mods, r.module)})
 		}
 	})
 	for _, loc := range m.locals {
@@ -2210,7 +2210,7 @@ func (m *esModule) statementEdits(mods map[string]*esModule, stmt *ast.Node) []j
 			if id.Text() == loc.final {
 				continue
 			}
-			edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, id), End: id.End(), Text: loc.final})
+			edits = append(edits, sourcemap.Edit{Start: jsedit.TokenStart(m.src, id), End: id.End(), Text: loc.final})
 		}
 	}
 	return edits
@@ -2300,7 +2300,7 @@ func (m *esModule) propBinding(mods map[string]*esModule, imp *esImport, prop st
 }
 
 func (m *esModule) renameSpan(start, end int) string {
-	var edits []jsedit.Edit
+	var edits []sourcemap.Edit
 	if m.file != nil {
 		m.walkRefs(m.file.AsNode(), nil, m.moduleScope(), func(r ref) {
 			if r.node == nil || r.node.Pos() < start || r.node.End() > end || r.kind != refName {
@@ -2308,7 +2308,7 @@ func (m *esModule) renameSpan(start, end int) string {
 			}
 			final, ok := m.outputName(r.name)
 			if ok && final != r.node.Text() {
-				edits = append(edits, jsedit.Edit{Start: r.node.Pos() - start, End: r.node.End() - start, Text: final})
+				edits = append(edits, sourcemap.Edit{Start: r.node.Pos() - start, End: r.node.End() - start, Text: final})
 			}
 		})
 	}

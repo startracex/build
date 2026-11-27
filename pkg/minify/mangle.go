@@ -4,10 +4,11 @@ import (
 	"sort"
 
 	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/build/pkg/sourcemap"
 )
 
 // mangle renames local bindings, returning the edits that rewrite every declaration and reference.
-func mangle(src string, topLevel bool) ([]jsedit.Edit, error) {
+func mangle(src string, topLevel bool) ([]sourcemap.Edit, error) {
 	file, err := parse(src)
 	if err != nil {
 		return nil, err
@@ -95,8 +96,8 @@ func (a *analyzer) renameable(b *binding, topLevel bool) bool {
 	return topLevel || !b.scope.top
 }
 
-func (a *analyzer) edits(src string) []jsedit.Edit {
-	var edits []jsedit.Edit
+func (a *analyzer) edits(src string) []sourcemap.Edit {
+	var edits []sourcemap.Edit
 	for _, b := range a.bindings {
 		if b.newName == "" || b.newName == b.name {
 			continue
@@ -116,10 +117,10 @@ func (a *analyzer) edits(src string) []jsedit.Edit {
 	return edits
 }
 
-func rename(src string, occ occurrence, b *binding) (jsedit.Edit, bool) {
+func rename(src string, occ occurrence, b *binding) (sourcemap.Edit, bool) {
 	start, end := jsedit.TokenStart(src, occ.node), occ.node.End()
 	if start < 0 || end <= start {
-		return jsedit.Edit{}, false
+		return sourcemap.Edit{}, false
 	}
 	text := b.newName
 	switch occ.form {
@@ -129,7 +130,7 @@ func rename(src string, occ occurrence, b *binding) (jsedit.Edit, bool) {
 	case formLocalAs:
 		text = b.name + " as " + b.newName
 	}
-	return jsedit.Edit{Start: start, End: end, Text: text}, true
+	return sourcemap.Edit{Start: start, End: end, Text: text}, true
 }
 
 const firstNameChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_"

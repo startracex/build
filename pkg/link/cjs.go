@@ -7,6 +7,7 @@ import (
 
 	"github.com/startracex/build/pkg/jsedit"
 	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
@@ -545,7 +546,7 @@ func (m *esModule) renderExpr(mods map[string]*esModule, n *ast.Node) string {
 	if start < 0 || end <= start || end > len(m.src) {
 		return ""
 	}
-	var edits []jsedit.Edit
+	var edits []sourcemap.Edit
 	m.walkRefs(n, nil, m.moduleScope(), func(r ref) {
 		if r.node == nil {
 			return
@@ -557,10 +558,10 @@ func (m *esModule) renderExpr(mods map[string]*esModule, n *ast.Node) string {
 				return
 			}
 			tok := jsedit.TokenStart(m.src, r.node)
-			edits = append(edits, jsedit.Edit{Start: tok - start, End: r.node.End() - start, Text: final})
+			edits = append(edits, sourcemap.Edit{Start: tok - start, End: r.node.End() - start, Text: final})
 		case refRequire:
 			if final := m.requireExpr(mods, r.module); final != "" {
-				edits = append(edits, jsedit.Edit{Start: jsedit.TokenStart(m.src, r.node) - start, End: r.node.End() - start, Text: final})
+				edits = append(edits, sourcemap.Edit{Start: jsedit.TokenStart(m.src, r.node) - start, End: r.node.End() - start, Text: final})
 			}
 		}
 	})

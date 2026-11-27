@@ -6,11 +6,12 @@ import (
 	"strings"
 
 	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
 // compress returns one pass of dead-code and size edits; callers repeat it because a fold can expose another.
-func compress(src string) ([]jsedit.Edit, error) {
+func compress(src string) ([]sourcemap.Edit, error) {
 	file, err := parse(src)
 	if err != nil {
 		return nil, err
@@ -22,7 +23,7 @@ func compress(src string) ([]jsedit.Edit, error) {
 
 type compressor struct {
 	src   string
-	edits []jsedit.Edit
+	edits []sourcemap.Edit
 }
 
 // visit rewrites n and returns before descending whenever it replaced the whole node.
@@ -700,5 +701,5 @@ func (c *compressor) replace(start, end int, text string) {
 	if c.src[start:end] == text {
 		return
 	}
-	c.edits = append(c.edits, jsedit.Edit{Start: start, End: end, Text: text})
+	c.edits = append(c.edits, sourcemap.Edit{Start: start, End: end, Text: text})
 }

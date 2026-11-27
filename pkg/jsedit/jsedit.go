@@ -1,8 +1,6 @@
 package jsedit
 
 import (
-	"fmt"
-	"sort"
 	"strings"
 	"unicode"
 
@@ -12,48 +10,6 @@ import (
 	"github.com/startracex/tsgo/pkg/scanner"
 	"github.com/startracex/tsgo/pkg/tspath"
 )
-
-// Edit is a byte-range replacement in a source string.
-type Edit struct {
-	Text  string
-	End   int
-	Start int
-}
-
-// ApplyEditsWithMap applies edits and returns the new source plus a net line delta.
-func ApplyEditsWithMap(src string, edits []Edit) (string, int, error) {
-	var delta int
-	for _, e := range edits {
-		old := 0
-		if e.End > e.Start && e.End <= len(src) {
-			old = strings.Count(src[e.Start:e.End], "\n")
-		}
-		delta += strings.Count(e.Text, "\n") - old
-	}
-	out, err := ApplyEdits(src, edits)
-	if err != nil {
-		return "", 0, err
-	}
-	return out, delta, nil
-}
-
-// ApplyEdits applies ordered non-overlapping edits to src.
-func ApplyEdits(src string, edits []Edit) (string, error) {
-	sort.Slice(edits, func(i, j int) bool { return edits[i].Start < edits[j].Start })
-	var b strings.Builder
-	b.Grow(len(src) + len(edits)*16)
-	last := 0
-	for _, e := range edits {
-		if e.Start < last || e.End < e.Start || e.End > len(src) {
-			return "", fmt.Errorf("invalid require rewrite range %d:%d", e.Start, e.End)
-		}
-		b.WriteString(src[last:e.Start])
-		b.WriteString(e.Text)
-		last = e.End
-	}
-	b.WriteString(src[last:])
-	return b.String(), nil
-}
 
 // StripShebang removes a leading #! line from JavaScript source.
 func StripShebang(js string) string {

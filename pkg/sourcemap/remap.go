@@ -6,25 +6,23 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
-
-	"github.com/startracex/build/pkg/jsedit"
 )
 
 // RemapEdits rewrites generated positions in m after edits to genSource, the file the map describes.
 // Points in a deleted range are dropped, points in a replaced range move to the replacement, and later points shift by the net byte delta.
-func RemapEdits(m *Map, genSource string, edits []jsedit.Edit) *Map {
+func RemapEdits(m *Map, genSource string, edits []Edit) *Map {
 	if m.IsZero() || len(edits) == 0 {
 		return m
 	}
-	sorted := make([]jsedit.Edit, len(edits))
+	sorted := make([]Edit, len(edits))
 	copy(sorted, edits)
-	slices.SortFunc(sorted, func(a, b jsedit.Edit) int {
+	slices.SortFunc(sorted, func(a, b Edit) int {
 		if a.Start != b.Start {
 			return cmp.Compare(a.Start, b.Start)
 		}
 		return cmp.Compare(a.End, b.End)
 	})
-	if !validEdits(genSource, sorted) {
+	if invalidEdit(genSource, sorted) >= 0 {
 		return m
 	}
 	// The edited text is never materialized: line starts and UTF-16 columns are derived from the gaps and the replacement strings, which avoids copying a whole file per pass.
@@ -32,18 +30,6 @@ func RemapEdits(m *Map, genSource string, edits []jsedit.Edit) *Map {
 	return transformOrRewrite(m, func(mappings string) string {
 		return remapMappings(mappings, genSource, newStarts, pieces, ascii, sorted)
 	})
-}
-
-// validEdits reports whether edits are ordered, non-overlapping, and inside src.
-func validEdits(src string, edits []jsedit.Edit) bool {
-	last := 0
-	for _, e := range edits {
-		if e.Start < last || e.End < e.Start || e.End > len(src) {
-			return false
-		}
-		last = e.End
-	}
-	return true
 }
 
 // piece is a run of the edited text: text sits at byte offset at in the result.
@@ -55,7 +41,7 @@ type piece struct {
 // newLineStarts returns each line start offset of the edited text, its constituent pieces, and an ASCII flag.
 // It scans edit gaps and replacement strings without constructing full text.
 // Pieces are collected only when needed, avoiding allocations for the common ASCII case.
-func newLineStarts(src string, edits []jsedit.Edit) (starts []int, pieces []piece, ascii bool) {
+func newLineStarts(src string, edits []Edit) (starts []int, pieces []piece, ascii bool) {
 	starts = make([]int, 1, strings.Count(src, "\n")+1)
 	ascii = true
 	delta := 0
@@ -101,7 +87,7 @@ func appendNewlines(starts []int, chunk string, base int, ascii bool) ([]int, bo
 }
 
 // remapMappings decodes, maps, and re-encodes every segment in one pass. Edits are applied to non-decreasing generated offsets, so the edit cursor only moves forward.
-func remapMappings(mappings, genSource string, newStarts []int, pieces []piece, ascii bool, edits []jsedit.Edit) string {
+func remapMappings(mappings, genSource string, newStarts []int, pieces []piece, ascii bool, edits []Edit) string {
 	buf := make([]byte, 0, len(mappings))
 	cursor := editCursor{edits: edits, dropOff: -1}
 	old := newLineCursor(genSource)
@@ -179,7 +165,7 @@ func remapMappings(mappings, genSource string, newStarts []int, pieces []piece, 
 
 // editCursor maps non-decreasing offsets through a sorted, non-overlapping edit list in one pass.
 type editCursor struct {
-	edits []jsedit.Edit
+	edits []Edit
 	delta int
 	i     int
 	// dropOff remembers an offset already reported as removed, so duplicates match.
@@ -214,7 +200,7 @@ func (c *editCursor) mapOffset(src string, off int) (newOff int, drop bool) {
 }
 
 // deletedTrailer reports whether e removes a whole statement, so a mapping at e.End belongs to the removed code.
-func deletedTrailer(src string, e jsedit.Edit) bool {
+func deletedTrailer(src string, e Edit) bool {
 	if e.Text != "" || e.End <= e.Start || e.End > len(src) {
 		return false
 	}

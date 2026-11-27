@@ -5,11 +5,12 @@ import (
 	"strings"
 
 	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
 // rewrite collects the define and drop edits for one module; edits never overlap because a dropped subtree is not revisited.
-func rewrite(src string, rules map[string]rule, dropConsole, dropDebugger bool) []jsedit.Edit {
+func rewrite(src string, rules map[string]rule, dropConsole, dropDebugger bool) []sourcemap.Edit {
 	file := jsedit.ParseEmittedJS(src)
 	if file.Statements == nil {
 		return nil
@@ -30,7 +31,7 @@ func rewrite(src string, rules map[string]rule, dropConsole, dropDebugger bool) 
 type rewriter struct {
 	rules map[string]rule
 	src   string
-	edits []jsedit.Edit
+	edits []sourcemap.Edit
 	// scopes is the lexical scope stack, innermost last; a define key is replaced only where no enclosing scope declares its name.
 	scopes       []map[string]bool
 	dropConsole  bool
@@ -112,7 +113,7 @@ func (w *rewriter) replaceWithVoid(n *ast.Node) {
 	if tightPosition(n) {
 		text = "(" + voidExpr + ")"
 	}
-	w.edits = append(w.edits, jsedit.Edit{
+	w.edits = append(w.edits, sourcemap.Edit{
 		Start: jsedit.TokenStart(w.src, n),
 		End:   n.End(),
 		Text:  text,
@@ -210,7 +211,7 @@ func (w *rewriter) replace(n *ast.Node, r rule) {
 	if isWriteTarget(n) {
 		return
 	}
-	w.edits = append(w.edits, jsedit.Edit{
+	w.edits = append(w.edits, sourcemap.Edit{
 		Start: jsedit.TokenStart(w.src, n),
 		End:   n.End(),
 		Text:  replacement(r),
@@ -232,7 +233,7 @@ func (w *rewriter) replaceShorthand(n *ast.Node) bool {
 	if !ok || !w.unbound(name) {
 		return false
 	}
-	w.edits = append(w.edits, jsedit.Edit{
+	w.edits = append(w.edits, sourcemap.Edit{
 		Start: jsedit.TokenStart(w.src, n),
 		End:   n.End(),
 		Text:  key + ": " + replacement(r),
@@ -259,7 +260,7 @@ func (w *rewriter) removeStatement(n *ast.Node) {
 	} else if start < 0 || start > tokenStart || leadingComment(w.src[start:tokenStart]) {
 		start = tokenStart
 	}
-	w.edits = append(w.edits, jsedit.Edit{Start: start, End: n.End(), Text: text})
+	w.edits = append(w.edits, sourcemap.Edit{Start: start, End: n.End(), Text: text})
 }
 
 func leadingComment(trivia string) bool {

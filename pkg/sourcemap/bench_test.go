@@ -4,8 +4,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/startracex/build/pkg/jsedit"
 )
 
 // benchModules builds n module maps that resemble a linked bundle: each module has a
@@ -80,10 +78,10 @@ func BenchmarkRemapBigFile(b *testing.B) {
 	}
 	m := newMap(`{"version":3,"sources":["in.ts"],"mappings":"` + mappings.String() + `"}`)
 	gen := src.String()
-	edits := make([]jsedit.Edit, 0, 2000)
+	edits := make([]Edit, 0, 2000)
 	for i := range 2000 {
 		start := i * 200
-		edits = append(edits, jsedit.Edit{Start: start, End: start + 5, Text: "let"})
+		edits = append(edits, Edit{Start: start, End: start + 5, Text: "let"})
 	}
 	b.SetBytes(int64(len(gen)))
 	b.ReportAllocs()

@@ -6,8 +6,6 @@ import (
 	"testing"
 	"unicode/utf16"
 	"unicode/utf8"
-
-	"github.com/startracex/build/pkg/jsedit"
 )
 
 // TestEncodeDecodeRoundTrip pins the codec on arbitrary point sets: every field, including the one-field segments that mark generated-only code, must survive an encode/decode cycle.
@@ -45,7 +43,7 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 }
 
 // naiveOffset maps an offset through edits without any of the streaming shortcuts.
-func naiveOffset(src string, edits []jsedit.Edit, off int) (int, bool) {
+func naiveOffset(src string, edits []Edit, off int) (int, bool) {
 	delta := 0
 	for _, e := range edits {
 		if off < e.Start {
@@ -94,7 +92,7 @@ func TestRemapEditsMatchesReference(t *testing.T) {
 			i += size
 		}
 		bounds = append(bounds, len(text))
-		var edits []jsedit.Edit
+		var edits []Edit
 		k := 0
 		for n := rng.IntN(4); n > 0 && k < len(bounds)-1; n-- {
 			k += rng.IntN(3)
@@ -107,7 +105,7 @@ func TestRemapEditsMatchesReference(t *testing.T) {
 				endIdx = min(k+1+rng.IntN(2), len(bounds)-1)
 			}
 			insert := []string{"", "y", "y;", "\n", "z\nw", "中", "𝄞;"}[rng.IntN(7)]
-			edits = append(edits, jsedit.Edit{Start: start, End: bounds[endIdx], Text: insert})
+			edits = append(edits, Edit{Start: start, End: bounds[endIdx], Text: insert})
 			k = endIdx + 1
 		}
 		if len(edits) == 0 {
@@ -140,7 +138,7 @@ func TestRemapEditsMatchesReference(t *testing.T) {
 		out := RemapEdits(m, text, edits)
 		got := decodeAllPoints(mustMappings(t, out.JSON()))
 
-		newText, err := jsedit.ApplyEdits(text, append([]jsedit.Edit(nil), edits...))
+		newText, err := ApplyEdits(text, append([]Edit(nil), edits...))
 		if err != nil {
 			t.Fatalf("iter %d: reference apply failed: %v", iter, err)
 		}

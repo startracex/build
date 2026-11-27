@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
@@ -23,7 +24,7 @@ const voidExpr = "void 0"
 // Stage is one edit pass over a module; a caller with a source map remaps it with each stage in order to keep generated positions aligned.
 type Stage struct {
 	Source string
-	Edits  []jsedit.Edit
+	Edits  []sourcemap.Edit
 }
 
 type rule struct {
@@ -45,7 +46,7 @@ func ApplyDefineDrop(src string, defines map[string]string, drop []string) (stri
 	cur := src
 	if len(rules) > 0 || dropConsole || dropDebugger {
 		if edits := rewrite(cur, rules, dropConsole, dropDebugger); len(edits) > 0 {
-			next, err := jsedit.ApplyEdits(cur, edits)
+			next, err := sourcemap.ApplyEdits(cur, edits)
 			if err != nil {
 				return src, nil, err
 			}
@@ -58,7 +59,7 @@ func ApplyDefineDrop(src string, defines map[string]string, drop []string) (stri
 		if len(edits) == 0 {
 			break
 		}
-		next, err := jsedit.ApplyEdits(cur, edits)
+		next, err := sourcemap.ApplyEdits(cur, edits)
 		if err != nil {
 			return src, nil, err
 		}

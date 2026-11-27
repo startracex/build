@@ -4,8 +4,6 @@ import (
 	"encoding/json/v2"
 	"strings"
 	"testing"
-
-	"github.com/startracex/build/pkg/jsedit"
 )
 
 // TestEncodeMappingsColKeepsUnmappedSegments guards segments that mark generated-only code: they have
@@ -37,7 +35,7 @@ func TestRemapEditsKeepsUnmappedSegments(t *testing.T) {
 		{genLine: 0, genCol: 4, source: -1},
 		{genLine: 1, genCol: 0, source: 0, srcLine: 1, srcCol: 0},
 	})
-	out := RemapEdits(m, "abcd\nwxyz\n", []jsedit.Edit{{Start: 0, End: 0, Text: "XX"}})
+	out := RemapEdits(m, "abcd\nwxyz\n", []Edit{{Start: 0, End: 0, Text: "XX"}})
 	got := decodeAllPoints(mustMappings(t, out.JSON()))
 	want := []mapPointCol{
 		{genLine: 0, genCol: 2, source: 0, srcLine: 0, srcCol: 0},
@@ -62,7 +60,7 @@ func TestRemapEditsPreservesMapFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := RemapEdits(m, "abcd\n", []jsedit.Edit{{Start: 0, End: 0, Text: "XX"}})
+	out := RemapEdits(m, "abcd\n", []Edit{{Start: 0, End: 0, Text: "XX"}})
 	var raw map[string]any
 	if err := json.Unmarshal([]byte(out.JSON()), &raw); err != nil {
 		t.Fatalf("map is not JSON: %v\n%s", err, out.JSON())
@@ -363,9 +361,9 @@ func BenchmarkRemapEdits(b *testing.B) {
 	}
 	m := newMap(`{"version":3,"sources":["in.ts"],"mappings":"` + sb.String() + `"}`)
 	src := strings.Repeat("line();\n", 2000)
-	edits := make([]jsedit.Edit, 0, 200)
+	edits := make([]Edit, 0, 200)
 	for i := range 200 {
-		edits = append(edits, jsedit.Edit{Start: i * 80, End: i*80 + 8})
+		edits = append(edits, Edit{Start: i * 80, End: i*80 + 8})
 	}
 	b.ReportAllocs()
 	b.ResetTimer()

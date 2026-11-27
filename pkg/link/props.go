@@ -1,7 +1,7 @@
 package link
 
 import (
-	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/build/pkg/treeshake"
 	"github.com/startracex/tsgo/pkg/ast"
 )
@@ -155,8 +155,8 @@ func objectThisProps(init *ast.Node) map[string]bool {
 }
 
 // objectPropStripEdits removes unused, prunable properties from a non-escaping object binding.
-func (m *esModule) objectPropStripEdits(stmt *ast.Node) []jsedit.Edit {
-	var edits []jsedit.Edit
+func (m *esModule) objectPropStripEdits(stmt *ast.Node) []sourcemap.Edit {
+	var edits []sourcemap.Edit
 	for _, loc := range m.locals {
 		if loc.stmt != stmt || loc.escapes || len(loc.props) == 0 {
 			continue
@@ -187,7 +187,7 @@ func (m *esModule) objectPropStripEdits(stmt *ast.Node) []jsedit.Edit {
 				prevEnd := nodes[i-1].End()
 				start = prevEnd
 			}
-			edits = append(edits, jsedit.Edit{Start: start, End: end})
+			edits = append(edits, sourcemap.Edit{Start: start, End: end})
 		}
 	}
 	return edits

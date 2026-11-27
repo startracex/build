@@ -113,9 +113,9 @@ func Minify(src string, opts Options) (Result, error) {
 	return Result{Code: code, Map: m}, nil
 }
 
-// applyStage applies edits and returns the rewritten text; jsedit.ApplyEdits sorts edits in place.
-func applyStage(src string, edits []jsedit.Edit) (string, error) {
-	next, err := jsedit.ApplyEdits(src, edits)
+// applyStage applies edits and returns the rewritten text; sourcemap.ApplyEdits sorts edits in place.
+func applyStage(src string, edits []sourcemap.Edit) (string, error) {
+	next, err := sourcemap.ApplyEdits(src, edits)
 	if err != nil {
 		return "", fmt.Errorf("minify: %w", err)
 	}
@@ -126,7 +126,7 @@ func applyStage(src string, edits []jsedit.Edit) (string, error) {
 // cache the walk, because positions are mapped in increasing order.
 type stage struct {
 	source string
-	edits  []jsedit.Edit
+	edits  []sourcemap.Edit
 	cursor int
 	delta  int
 }

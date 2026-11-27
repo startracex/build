@@ -2,11 +2,12 @@ package define
 
 import (
 	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
 // fold collects one constant-folding pass; the caller repeats until no edit remains to catch branches that become constant only after an outer fold.
-func fold(src string) []jsedit.Edit {
+func fold(src string) []sourcemap.Edit {
 	file := jsedit.ParseEmittedJS(src)
 	if file.Statements == nil {
 		return nil
@@ -20,7 +21,7 @@ func fold(src string) []jsedit.Edit {
 
 type folder struct {
 	src   string
-	edits []jsedit.Edit
+	edits []sourcemap.Edit
 }
 
 func (f *folder) visit(n *ast.Node) {
@@ -117,7 +118,7 @@ func (f *folder) dropRange(start, end int) {
 	if end <= start {
 		return
 	}
-	f.edits = append(f.edits, jsedit.Edit{Start: start, End: end, Text: ""})
+	f.edits = append(f.edits, sourcemap.Edit{Start: start, End: end, Text: ""})
 }
 
 // visitLogical folds `false && x`/`true || x` to the constant and `true && x`/`false || x` to the right operand.
@@ -148,7 +149,7 @@ func (f *folder) visitLogical(n *ast.Node) bool {
 		if value {
 			text = "true"
 		}
-		f.edits = append(f.edits, jsedit.Edit{
+		f.edits = append(f.edits, sourcemap.Edit{
 			Start: jsedit.TokenStart(f.src, n),
 			End:   n.End(),
 			Text:  text,
@@ -156,7 +157,7 @@ func (f *folder) visitLogical(n *ast.Node) bool {
 		return true
 	}
 	if operandNeedsParens(bin.Right) {
-		f.edits = append(f.edits, jsedit.Edit{
+		f.edits = append(f.edits, sourcemap.Edit{
 			Start: jsedit.TokenStart(f.src, n),
 			End:   n.End(),
 			Text:  "(" + nodeText(f.src, bin.Right) + ")",
@@ -164,7 +165,7 @@ func (f *folder) visitLogical(n *ast.Node) bool {
 		return true
 	}
 	// Drop the left operand and operator but keep the right operand's offsets so its source map entries survive.
-	f.edits = append(f.edits, jsedit.Edit{
+	f.edits = append(f.edits, sourcemap.Edit{
 		Start: jsedit.TokenStart(f.src, n),
 		End:   jsedit.TokenStart(f.src, bin.Right),
 		Text:  "",
@@ -183,7 +184,7 @@ func (f *folder) removeStatement(n *ast.Node) {
 	} else if start < 0 || start > tokenStart || leadingComment(f.src[start:tokenStart]) {
 		start = tokenStart
 	}
-	f.edits = append(f.edits, jsedit.Edit{Start: start, End: n.End(), Text: text})
+	f.edits = append(f.edits, sourcemap.Edit{Start: start, End: n.End(), Text: text})
 }
 
 func boolLiteral(expr *ast.Node) (bool, bool) {
