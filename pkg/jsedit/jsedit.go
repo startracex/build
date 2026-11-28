@@ -162,6 +162,24 @@ func WalkImportCalls(n *ast.Node, fn func(arg *ast.Node)) {
 	})
 }
 
+// ContainsJSX reports whether n or any child is a JSX node. The parser accepts the JSX variant, so a
+// caller that needs plain JavaScript has to ask.
+func ContainsJSX(n *ast.Node) bool {
+	if n == nil {
+		return false
+	}
+	switch n.Kind {
+	case ast.KindJsxElement, ast.KindJsxSelfClosingElement, ast.KindJsxFragment:
+		return true
+	}
+	found := false
+	n.ForEachChild(func(child *ast.Node) bool {
+		found = ContainsJSX(child)
+		return found
+	})
+	return found
+}
+
 // IsIdentifierName reports whether name is a non-reserved JS identifier.
 func IsIdentifierName(name string) bool {
 	if name == "" || isReserved(name) {

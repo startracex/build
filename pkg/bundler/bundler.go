@@ -376,6 +376,9 @@ type bundler struct {
 	assetLoads *concurrent.Map[string, *assetLoad]
 	// walk collects the module loads in flight; it is joined before any stage reads the graph.
 	walk *concurrent.ErrGroup
+	// linkCache reuses the file-system lookups linking makes, which a split build would otherwise
+	// repeat for every file it links from the graph.
+	linkCache *link.Cache
 	// graph and types are evaluated on first use and read-only afterwards.
 	graph graphCache
 	types func() declared
@@ -423,11 +426,16 @@ func (s *emitState) snapshot() (map[string]string, map[string]map[string]string)
 	return maps.Clone(s.sources), entryCSS
 }
 
-// publish adds what one output emitted.
+// publish adds what one output emitted. A source keeps the path the first output gave it, because a
+// page is written under the first output's root and has to link to files beside it.
 func (s *emitState) publish(sources map[string]string, entryCSS map[string]map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	maps.Copy(s.sources, sources)
+	for key, value := range sources {
+		if _, ok := s.sources[key]; !ok {
+			s.sources[key] = value
+		}
+	}
 	for root, css := range entryCSS {
 		dst := s.entryCSS[root]
 		if dst == nil {

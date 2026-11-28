@@ -47,6 +47,67 @@ func writeModuleGraph(tb testing.TB, dir string, n int) string {
 	return entry
 }
 
+// writeSplitGraph writes n modules plus entries that each re-export a slice of them, so a split build
+// links one file per entry and walks the same modules again for each file.
+func writeSplitGraph(tb testing.TB, dir string, n, entries int) []string {
+	tb.Helper()
+	write := func(path, body string) {
+		tb.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	src := filepath.Join(dir, "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		tb.Fatal(err)
+	}
+	for i := range n {
+		var b strings.Builder
+		var refs []string
+		for d := max(0, i-3); d < i; d++ {
+			fmt.Fprintf(&b, "import { v%d } from \"./m%d.js\";\n", d, d)
+			refs = append(refs, fmt.Sprintf("v%d", d))
+		}
+		if len(refs) == 0 {
+			fmt.Fprintf(&b, "export const v%d = 1;\n", i)
+		} else {
+			fmt.Fprintf(&b, "export const v%d = %s;\n", i, strings.Join(refs, " + "))
+		}
+		write(filepath.Join(src, fmt.Sprintf("m%d.ts", i)), b.String())
+	}
+	per := max(1, n/entries)
+	var paths []string
+	for e := range entries {
+		var b strings.Builder
+		for i := e * per; i < min((e+1)*per, n); i++ {
+			fmt.Fprintf(&b, "export * from \"./m%d.js\";\n", i)
+		}
+		path := filepath.Join(src, fmt.Sprintf("entry%d.ts", e))
+		write(path, b.String())
+		paths = append(paths, path)
+	}
+	return paths
+}
+
+// BenchmarkSplitBuild measures a build whose split output links one file per entry from one graph,
+// which is where a parse repeated per link call shows up.
+func BenchmarkSplitBuild(b *testing.B) {
+	dir := b.TempDir()
+	entries := writeSplitGraph(b, dir, 300, 6)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, err := Generate(context.Background(), Options{
+			Mode:        ModeApp,
+			Concurrency: 8,
+			Entries:     entries,
+			Outputs:     []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // BenchmarkGenerateSequential measures a build that runs every stage inline, as the baseline for the
 // worker count.
 func BenchmarkGenerateSequential(b *testing.B) { benchmarkGenerate(b, 1) }

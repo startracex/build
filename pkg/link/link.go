@@ -3,6 +3,7 @@ package link
 import (
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/build/pkg/treeshake"
@@ -27,12 +28,32 @@ type Module struct {
 	JSMap *sourcemap.Map
 }
 
+// Cache memoizes what linking derives from the file system. A split build links one file per chunk
+// from the same graph, and the package.json fields that decide side-effect pruning cannot change
+// while it runs, so one lookup serves every file. The zero value is ready to use.
+type Cache struct {
+	sideEffects sync.Map // module path -> bool
+}
+
+// sideEffectsFree reports whether a module can be dropped from a side-effect-only import, reading the
+// nearest package.json on first use.
+func (c *Cache) sideEffectsFree(fs vfs.FS, file string) bool {
+	if got, ok := c.sideEffects.Load(file); ok {
+		return got.(bool)
+	}
+	free := treeshake.ModuleSideEffectsFree(fs, file)
+	c.sideEffects.Store(file, free)
+	return free
+}
+
 // Options configure a Link call.
 type Options struct {
 	Format       string // "esm", "cjs", "iife", "umd"
 	LinkingChunk string
 	Chunks       ChunkTable
 	Resolver     Resolver
+	// Cache reuses the file-system lookups of a graph across Link calls; nil repeats them.
+	Cache *Cache
 	// PreserveExports lists module ids whose public exports stay live even off-entry (used for shared chunks).
 	PreserveExports []string
 	// CWD resolves relative display paths; empty falls back to the deepest common directory of the linked modules.
@@ -61,7 +82,7 @@ func Link(mods map[string]Module, entryID string, opts Options) (Result, error) 
 			return Result{}, err
 		}
 		em.jsMap = mod.JSMap
-		em.effectsFree = treeshake.ModuleSideEffectsFree(opts.FS, em.osPath())
+		em.effectsFree = ctx.sideEffectsFree(em.osPath())
 		parsed[id] = em
 		order = append(order, id)
 	}

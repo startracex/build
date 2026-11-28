@@ -181,6 +181,11 @@ func compileValue(key, value string) (string, bool, error) {
 	if init == nil {
 		return "", false, fmt.Errorf("define %q: %q is not a single JavaScript expression", key, text)
 	}
+	// The parser accepts the JSX variant, so `--define X='<b>hi</b>'` would parse as an element and
+	// land in the output as syntax no later stage can carry. A define value has to be plain JavaScript.
+	if jsedit.ContainsJSX(init) {
+		return "", false, fmt.Errorf("define %q: %q is JSX, not a JavaScript expression", key, text)
+	}
 	return text, needsWrap(init), nil
 }
 

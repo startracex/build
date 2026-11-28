@@ -17,6 +17,7 @@ import (
 	"github.com/startracex/build/pkg/cache"
 	"github.com/startracex/build/pkg/define"
 	"github.com/startracex/build/pkg/filepath"
+	"github.com/startracex/build/pkg/link"
 	"github.com/startracex/build/pkg/modpath"
 	"github.com/startracex/build/pkg/output"
 	"github.com/startracex/build/pkg/resolve"
@@ -165,6 +166,7 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 		compilerOpts: compilerOpts,
 		cache:        transpileCache,
 		pages:        entries.pages,
+		linkCache:    &link.Cache{},
 	}
 	// Both graph views and the declaration emit are derived from the loaded units alone, so they are
 	// evaluated on first use and read-only afterwards; an emit stage can ask for them without writing

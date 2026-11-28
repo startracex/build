@@ -45,6 +45,7 @@ func (e *emitter) linkModules(lc linkContext, entryID string, preserve []string)
 		LinkingChunk:    lc.chunk,
 		Chunks:          linkChunks{e},
 		Resolver:        linkResolver{e},
+		Cache:           e.linkCache,
 		PreserveExports: preserve,
 		CWD:             e.cwd,
 		RootDir:         e.rootDir,

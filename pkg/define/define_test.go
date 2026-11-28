@@ -249,6 +249,7 @@ func TestValidateDefine(t *testing.T) {
 		{name: "ok", defines: map[string]string{"__DEV__": "false", "process.env.MODE": `"prod"`}},
 		{name: "empty value", defines: map[string]string{"__DEV__": "  "}, wantErr: "value is empty"},
 		{name: "bad value", defines: map[string]string{"__DEV__": "this is not js"}, wantErr: "not a JavaScript expression"},
+		{name: "jsx value", defines: map[string]string{"__ICON__": "<b>hi</b>"}, wantErr: "is JSX, not a JavaScript expression"},
 		{name: "statement value", defines: map[string]string{"__DEV__": "1; doThing()"}, wantErr: "not a single JavaScript expression"},
 		{name: "bad key", defines: map[string]string{"__DEV-__": "false"}, wantErr: "not an identifier"},
 		{name: "reserved key", defines: map[string]string{"class": "false"}, wantErr: "reserved word"},

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/startracex/build/pkg/filepath"
+	"github.com/startracex/build/pkg/treeshake"
 )
 
 type linkContext struct {
@@ -44,6 +45,15 @@ func (c *linkContext) resolve(importer, spec string) (resolved string, external 
 		return "", false, fmt.Errorf("link: no resolver")
 	}
 	return c.opts.Resolver.Resolve(importer, spec)
+}
+
+// sideEffectsFree reports whether a module can be dropped from a side-effect-only import, through the
+// caller's cache when one is supplied.
+func (c *linkContext) sideEffectsFree(file string) bool {
+	if c.opts.Cache != nil {
+		return c.opts.Cache.sideEffectsFree(c.opts.FS, file)
+	}
+	return treeshake.ModuleSideEffectsFree(c.opts.FS, file)
 }
 
 func (c *linkContext) chunkRel(moduleID string) string {

@@ -112,3 +112,42 @@ export const src = icon;
 		t.Fatalf("asset read %d times, want 1", counted.cacheReads)
 	}
 }
+
+// A page is written under the first output's root, so it has to link to that output's files rather
+// than to whichever output published last.
+func TestPageLinksFirstOutput(t *testing.T) {
+	dir := htmlProject(t, map[string]string{
+		"index.html": `<!doctype html><html><body><script type="module" src="./main.ts"></script></body></html>`,
+		"main.ts":    "export const value = 1;\n",
+	})
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.html")},
+		Outputs: []OutputOptions{
+			{Format: FormatESM, OutDir: filepath.Join(dir, "first")},
+			{Format: FormatESM, OutDir: filepath.Join(dir, "second")},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := 0
+	for _, file := range result.Files {
+		if !strings.HasSuffix(file.Path, "index.html") {
+			continue
+		}
+		pages++
+		if !strings.Contains(filepath.ToSlash(file.Path), "/first/") {
+			t.Fatalf("page written outside the first output: %s", file.Path)
+		}
+		if strings.Contains(file.Data, "second") {
+			t.Fatalf("page links into the second output:/n%s", file.Data)
+		}
+		if !strings.Contains(file.Data, `src="./assets/main-`) {
+			t.Fatalf("page does not link beside itself:/n%s", file.Data)
+		}
+	}
+	if pages != 1 {
+		t.Fatalf("pages = %d in %v", pages, pathsOf(result.Files))
+	}
+}
