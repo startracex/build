@@ -65,6 +65,17 @@ func (b *bundler) assetUnit(id string) *asset.Unit {
 	return au
 }
 
+// assetText returns the text of a URL asset, which the build shares between every output and page
+// that writes the file. It is empty for a stylesheet, which is rewritten, and for a raw import,
+// which is inlined into the module.
+func (b *bundler) assetText(id string) string {
+	u, _ := b.units.Get(id)
+	if u == nil {
+		return ""
+	}
+	return u.assetData
+}
+
 // unitIDs lists the loaded module ids in sorted order.
 func (b *bundler) unitIDs() []string {
 	ids := make([]string, 0, b.units.Len())

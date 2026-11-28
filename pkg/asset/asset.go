@@ -175,9 +175,13 @@ func Load(fs vfs.FS, abs string, kind Kind, rootDir string) (*Unit, error) {
 		// An unknown kind reaches emit as a URL, which is the only form that names a file.
 		kind = URL
 	}
+	// One digest serves both the emitted name and the [hash] placeholder. Hashing the bytes directly
+	// also keeps a large asset from being copied into a string just to be read.
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])
 	outRel := rel
 	if kind == URL {
-		outRel = hashedRel(rel, data)
+		outRel = hashedRel(rel, digest)
 	}
 	au := &Unit{
 		Kind:   kind,
@@ -185,7 +189,7 @@ func Load(fs vfs.FS, abs string, kind Kind, rootDir string) (*Unit, error) {
 		Data:   data,
 		OutRel: outRel,
 		Rel:    rel,
-		hash:   output.ContentHash(string(data)),
+		hash:   digest,
 	}
 	if kind == Raw {
 		au.Text = string(data)
@@ -204,9 +208,11 @@ func ManifestPath(outDir, outFile string) string {
 	return "manifest.json"
 }
 
-func hashedRel(rel string, data []byte) string {
-	sum := sha256.Sum256(data)
-	hash := hex.EncodeToString(sum[:])[:8]
+func hashedRel(rel, digest string) string {
+	hash := digest
+	if len(hash) > 8 {
+		hash = hash[:8]
+	}
 	ext := modpath.Ext(rel)
 	stem := modpath.Stem(rel)
 	if stem == "" {

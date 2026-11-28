@@ -360,8 +360,11 @@ type unit struct {
 	dts    string
 	jsMap  *sourcemap.Map
 	source string
-	asset  bool
-	json   bool
+	// assetData is an asset's bytes as a string, converted once at load so every output and page that
+	// writes the file shares the copy. It is empty for a module, whose text is in code.
+	assetData string
+	asset     bool
+	json      bool
 	// verbatim marks a module whose emit only reformatted the source, keeping its text and identity map.
 	verbatim bool
 }
@@ -887,7 +890,16 @@ func (b *bundler) readAsset(id, abs string, kind asset.Kind) error {
 	b.assets.Set(id, au)
 	// The module text names a public path and an emitted file, which belong to an output rather than
 	// to the asset; emit renders it per output and only falls back to this default.
-	b.units.Set(id, &unit{code: au.JSModule("", ""), source: string(au.Data), asset: true})
+	u := &unit{code: au.JSModule("", ""), asset: true}
+	// Only a URL asset is written out byte for byte, so only it needs the text form. A stylesheet is
+	// rewritten and a raw import is inlined into the module, and both would keep a copy nobody reads.
+	//
+	// The conversion happens once, here, because every writer of the file wants a string: doing it per
+	// output would hold one copy of the asset for each output.
+	if au.Kind == asset.URL {
+		u.assetData = string(au.Data)
+	}
+	b.units.Set(id, u)
 	return nil
 }
 
@@ -932,7 +944,7 @@ func (b *emitter) emitAssetFiles(result *Result) error {
 			continue
 		}
 		dest := filepath.Join(outRoot, filepath.FromSlash(au.OutPath(b.output.AssetFileNames)))
-		result.Files = append(result.Files, Output{Path: dest, Data: string(au.Data)})
+		result.Files = append(result.Files, Output{Path: dest, Data: b.assetText(id)})
 		result.Manifest[au.Source] = dest
 	}
 	return nil

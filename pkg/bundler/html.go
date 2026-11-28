@@ -501,7 +501,7 @@ func (w *pageWriter) asset(abs string, kind asset.Kind) (string, error) {
 	}
 	out := filepath.Join(w.outRoot, filepath.FromSlash(unit.OutPath(w.b.output.AssetFileNames)))
 	if !w.emitted[out] {
-		w.result.Files = append(w.result.Files, Output{Path: out, Data: string(unit.Data)})
+		w.result.Files = append(w.result.Files, Output{Path: out, Data: w.b.assetText(asset.ModuleKey(abs, kind))})
 		w.result.Manifest[filepath.ToSlash(unit.Source)] = out
 		w.emitted[out] = true
 	}
@@ -562,7 +562,7 @@ func (w *pageWriter) urlResolver(dir string) styleResolver {
 		}
 		out := filepath.Join(w.outRoot, filepath.FromSlash(outRel))
 		if !w.emitted[out] {
-			w.result.Files = append(w.result.Files, Output{Path: out, Data: string(unit.Data)})
+			w.result.Files = append(w.result.Files, Output{Path: out, Data: w.b.assetText(asset.ModuleKey(abs, asset.URL))})
 			w.result.Manifest[filepath.ToSlash(unit.Source)] = out
 			w.emitted[out] = true
 		}
