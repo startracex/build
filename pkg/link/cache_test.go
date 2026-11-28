@@ -50,6 +50,25 @@ func TestCacheSkipsSecondLookup(t *testing.T) {
 	}
 }
 
+// Files in one directory share the package.json lookup, since the walk starts there, while a
+// "sideEffects" array still decides each file on its own.
+func TestCacheKeysSideEffectsByDirectory(t *testing.T) {
+	fsys := &readCountFS{FS: vfstest.FromMap(map[string]string{
+		"/proj/package.json": `{"name":"proj","sideEffects":["./src/keep.js"]}`,
+	}, tspath.CaseSensitive)}
+	cache := &Cache{}
+	if cache.sideEffectsFree(fsys, "/proj/src/keep.js") {
+		t.Fatal("a file named by sideEffects must keep its side effects")
+	}
+	if !cache.sideEffectsFree(fsys, "/proj/src/drop.js") {
+		t.Fatal("a file the array does not name is free of side effects")
+	}
+	// One walk reads /proj/src/package.json and then /proj/package.json, and the second file reuses it.
+	if fsys.reads != 2 {
+		t.Fatalf("reads = %d, want 2 for one shared lookup", fsys.reads)
+	}
+}
+
 // Without a cache each call probes again, which is what the cached path has to improve on.
 func TestNoCacheRepeatsLookup(t *testing.T) {
 	fsys := &readCountFS{FS: vfstest.FromMap(map[string]string{

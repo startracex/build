@@ -266,18 +266,48 @@ func commentHasPure(s string) bool {
 	return strings.Contains(s, "#__PURE__") || strings.Contains(s, "@__PURE__")
 }
 
-// ModuleSideEffectsFree reports whether file can be skipped when side-effect-only imported, per the nearest package.json "sideEffects".
-// A nil fs reads the OS file system.
-func ModuleSideEffectsFree(fs vfs.FS, file string) bool {
-	pkgDir, side, ok := findSideEffectsField(fs, file)
-	if !ok {
+// SideEffectsField is the nearest package.json at or above a directory that settles side-effect
+// pruning. The walk stops at the first package.json it finds, whether or not that file carries the
+// field, so a false Found still means the directory tree is decided.
+type SideEffectsField struct {
+	PkgDir string
+	Value  any
+	Found  bool
+}
+
+// FindSideEffectsField reads the nearest package.json at or above dir. A nil fs reads the OS file
+// system. The result depends only on the directory tree, so a caller that asks about many files in
+// one tree can keep it.
+func FindSideEffectsField(fs vfs.FS, dir string) SideEffectsField {
+	for {
+		raw, err := modpath.ReadFile(fs, filepath.Join(dir, "package.json"))
+		if err == nil {
+			var meta struct {
+				SideEffects any `json:"sideEffects"`
+			}
+			if json.Unmarshal(raw, &meta) != nil || meta.SideEffects == nil {
+				return SideEffectsField{PkgDir: dir}
+			}
+			return SideEffectsField{PkgDir: dir, Value: meta.SideEffects, Found: true}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return SideEffectsField{}
+		}
+		dir = parent
+	}
+}
+
+// Free reports whether file can be skipped when it is imported only for its side effects.
+func (f SideEffectsField) Free(file string) bool {
+	if !f.Found {
 		return false
 	}
-	switch v := side.(type) {
+	switch v := f.Value.(type) {
 	case bool:
 		return !v
 	case []any:
-		rel, err := filepath.Rel(pkgDir, file)
+		rel, err := filepath.Rel(f.PkgDir, file)
 		if err != nil {
 			return false
 		}
@@ -297,25 +327,10 @@ func ModuleSideEffectsFree(fs vfs.FS, file string) bool {
 	}
 }
 
-func findSideEffectsField(fs vfs.FS, file string) (pkgDir string, side any, ok bool) {
-	dir := filepath.Dir(file)
-	for {
-		raw, err := modpath.ReadFile(fs, filepath.Join(dir, "package.json"))
-		if err == nil {
-			var meta struct {
-				SideEffects any `json:"sideEffects"`
-			}
-			if json.Unmarshal(raw, &meta) != nil || meta.SideEffects == nil {
-				return dir, nil, false
-			}
-			return dir, meta.SideEffects, true
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", nil, false
-		}
-		dir = parent
-	}
+// ModuleSideEffectsFree reports whether file can be skipped when side-effect-only imported, per the nearest package.json "sideEffects".
+// A nil fs reads the OS file system.
+func ModuleSideEffectsFree(fs vfs.FS, file string) bool {
+	return FindSideEffectsField(fs, filepath.Dir(file)).Free(file)
 }
 
 func matchSideEffectPattern(pattern, rel string) bool {

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/startracex/build/pkg/filepath"
 	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/build/pkg/treeshake"
 	"github.com/startracex/tsgo/pkg/vfs"
@@ -32,18 +33,22 @@ type Module struct {
 // from the same graph, and the package.json fields that decide side-effect pruning cannot change
 // while it runs, so one lookup serves every file. The zero value is ready to use.
 type Cache struct {
-	sideEffects sync.Map // module path -> bool
+	// sideEffects maps a directory to the nearest package.json above it, so a graph spread over one
+	// tree reads each package.json once instead of once per module.
+	sideEffects sync.Map // directory -> treeshake.SideEffectsField
 }
 
-// sideEffectsFree reports whether a module can be dropped from a side-effect-only import, reading the
-// nearest package.json on first use.
+// sideEffectsFree reports whether a module can be dropped from a side-effect-only import. Files in
+// one directory share the lookup, since the walk starts there; the answer itself is per file, because
+// a "sideEffects" array names individual paths.
 func (c *Cache) sideEffectsFree(fs vfs.FS, file string) bool {
-	if got, ok := c.sideEffects.Load(file); ok {
-		return got.(bool)
+	dir := filepath.Dir(file)
+	cached, ok := c.sideEffects.Load(dir)
+	if !ok {
+		field := treeshake.FindSideEffectsField(fs, dir)
+		cached, _ = c.sideEffects.LoadOrStore(dir, field)
 	}
-	free := treeshake.ModuleSideEffectsFree(fs, file)
-	c.sideEffects.Store(file, free)
-	return free
+	return cached.(treeshake.SideEffectsField).Free(file)
 }
 
 // Options configure a Link call.

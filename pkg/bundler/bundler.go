@@ -273,6 +273,9 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 
 // finishResult converts paths for the host and delivers files when a writer is set.
 func (result *Result) finishResult(write OutputWriter) (*Result, error) {
+	if err := result.settleRepeats(); err != nil {
+		return nil, err
+	}
 	result.nativePaths()
 	if write == nil {
 		return result, nil
@@ -287,6 +290,34 @@ func (result *Result) finishResult(write OutputWriter) (*Result, error) {
 		}
 	}
 	return result, nil
+}
+
+// settleRepeats keeps one copy of a file that more than one output produced. Outputs that share a
+// directory and a name pattern render the same asset to the same path, and writing it twice is only
+// wasted work. Two outputs that disagree about the bytes at a path cannot both be honored, though:
+// the writer keeps whichever copy came last, so an output would lose its file without a word. The
+// build reports that instead.
+func (result *Result) settleRepeats() error {
+	if len(result.Files) < 2 {
+		return nil
+	}
+	at := make(map[string]int, len(result.Files))
+	kept := result.Files[:0]
+	for _, file := range result.Files {
+		if first, ok := at[file.Path]; ok {
+			if kept[first].Data == file.Data {
+				continue
+			}
+			return fmt.Errorf("bundler: two outputs write different contents to %s", file.Path)
+		}
+		at[file.Path] = len(kept)
+		kept = append(kept, file)
+	}
+	for i := len(kept); i < len(result.Files); i++ {
+		result.Files[i] = Output{}
+	}
+	result.Files = kept
+	return nil
 }
 
 // nativePaths converts emitted slash paths to host separators for callers and os use.

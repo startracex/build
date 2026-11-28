@@ -57,6 +57,71 @@ export const src = icon;
 	}
 }
 
+// Two outputs that share a directory and a name pattern render one asset to one path. Both bundles
+// point at that copy, so the file set carries it once rather than once per output.
+func TestSharedAssetWrittenOnce(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "icon.svg"), `<svg xmlns="http://www.w3.org/2000/svg"/>`)
+	writeFile(t, filepath.Join(dir, "index.ts"), `import icon from "./icon.svg?url";
+export const src = icon;
+`)
+	out := filepath.Join(dir, "out")
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{
+			{Format: FormatESM, OutFile: filepath.Join(out, "a.mjs")},
+			{Format: FormatESM, OutFile: filepath.Join(out, "b.mjs")},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var assets []string
+	for _, f := range result.Files {
+		if strings.HasSuffix(f.Path, ".svg") {
+			assets = append(assets, filepath.ToSlash(f.Path))
+		}
+	}
+	if len(assets) != 1 {
+		t.Fatalf("asset copies = %v, want one shared copy", assets)
+	}
+	// Dropping the second copy is only right because both bundles name the copy that remains.
+	for _, name := range []string{"a.mjs", "b.mjs"} {
+		bundle := outputNamed(t, result.Files, name)
+		if !strings.Contains(bundle, filepath.Base(assets[0])) {
+			t.Fatalf("%s does not name the shared asset:\n%s", name, bundle)
+		}
+	}
+}
+
+// Two outputs that put different bytes at one path cannot both be honored. The writer would keep
+// the last copy and drop the other output's file, so the build refuses the configuration.
+func TestConflictingOutputsRejected(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "icon.svg"), `<svg xmlns="http://www.w3.org/2000/svg"/>`)
+	// The public path reaches the bundle through the asset URL, so the two outputs disagree about
+	// what belongs at out/index.js.
+	writeFile(t, filepath.Join(dir, "index.ts"), `import icon from "./icon.svg?url";
+export const src = icon;
+`)
+	out := filepath.Join(dir, "out")
+	_, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{
+			{Format: FormatESM, OutDir: out, PublicPath: "/a/"},
+			{Format: FormatESM, OutDir: out, PublicPath: "/b/"},
+		},
+	})
+	if err == nil {
+		t.Fatal("two outputs writing one path were accepted")
+	}
+	if !strings.Contains(err.Error(), "two outputs write different contents") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 // Declarations belong to the output that asks for them, so an output without them must not gain a
 // .d.ts from another output's pass.
 func TestDeclarationsFollowEachOutput(t *testing.T) {
