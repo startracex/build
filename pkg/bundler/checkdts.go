@@ -19,7 +19,7 @@ func (b *bundler) attachDeclarations() error {
 		return nil
 	}
 	var absPaths []string
-	for id := range b.units.Map() {
+	for id := range b.units.Iterator() {
 		abs := filepath.FromSlash(id)
 		if modpath.IsTypeScript(abs) {
 			absPaths = append(absPaths, abs)
@@ -44,7 +44,7 @@ func (b *bundler) attachDeclarations() error {
 	if err != nil {
 		return err
 	}
-	for id, unit := range b.units.Map() {
+	for id, unit := range b.units.Iterator() {
 		abs := filepath.FromSlash(id)
 		if got, ok := checked[dts.Key(abs)]; ok && strings.TrimSpace(got.Text) != "" {
 			unit.dts = jsedit.StripSourceMappingComment(got.Text)

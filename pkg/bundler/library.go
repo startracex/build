@@ -30,7 +30,7 @@ func (b *bundler) emitLibrary(entry string) (*Result, error) {
 		inlineSources = b.compilerOpts.InlineSources == core.TSTrue
 	}
 	ids := make([]string, 0, b.units.Len())
-	for id := range b.units.Map() {
+	for id := range b.units.Iterator() {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)

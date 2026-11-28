@@ -91,7 +91,7 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 
 	// Manual chunk assignments override automatic placement.
 	manualGroups := map[string][]string{}
-	for id := range b.units.Map() {
+	for id := range b.units.Iterator() {
 		if name := b.manualChunkName(id); name != "" {
 			rel := "chunks/" + name + ".js"
 			b.chunkPaths[id] = rel
@@ -338,17 +338,12 @@ func (b *bundler) staticDeps() map[string][]string {
 	if b.deps != nil {
 		return b.deps
 	}
-	loaded := b.units.Map()
-	ids := make([]string, 0, len(loaded))
-	for id := range loaded {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
+	ids := b.unitIDs()
 	out := make(map[string][]string, len(ids))
 	resolved := make([][]string, len(ids))
 	_ = parallel(b.concurrency, len(ids), func(i int) error {
 		id := ids[i]
-		unit := loaded[id]
+		unit := b.unit(id)
 		file := unit.file
 		if file == nil {
 			file = jsedit.ParseEmittedJS(unit.code)
@@ -381,17 +376,12 @@ func (b *bundler) dynamicImportEdges() map[string]map[string]bool {
 	if b.asyncEdges != nil {
 		return b.asyncEdges
 	}
-	loaded := b.units.Map()
-	ids := make([]string, 0, len(loaded))
-	for id := range loaded {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
+	ids := b.unitIDs()
 	edges := make(map[string]map[string]bool, len(ids))
 	found := make([]map[string]bool, len(ids))
 	_ = parallel(b.concurrency, len(ids), func(i int) error {
 		id := ids[i]
-		unit := loaded[id]
+		unit := b.unit(id)
 		file := unit.file
 		if file == nil {
 			file = jsedit.ParseEmittedJS(unit.code)

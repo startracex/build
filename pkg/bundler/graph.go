@@ -224,9 +224,8 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 // modules are rewritten on bounded workers. Ids are sorted first, so a sequential build fails in a
 // fixed order and a concurrent one does not depend on map iteration.
 func (b *bundler) rewriteDefines() error {
-	loaded := b.units.Map()
-	ids := make([]string, 0, len(loaded))
-	for id, unit := range loaded {
+	var ids []string
+	for id, unit := range b.units.Iterator() {
 		if unit.asset {
 			continue
 		}
@@ -235,7 +234,7 @@ func (b *bundler) rewriteDefines() error {
 	sort.Strings(ids)
 	return parallel(b.concurrency, len(ids), func(i int) error {
 		id := ids[i]
-		unit := loaded[id]
+		unit := b.unit(id)
 		rewritten, stages, err := define.ApplyDefineDrop(unit.code, b.opts.Define, b.opts.Drop)
 		if err != nil {
 			return err

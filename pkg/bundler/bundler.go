@@ -1067,7 +1067,7 @@ func applyGenerateBundle(plugins []plugin.Plugin, ctx plugin.HookCtx, result *Re
 
 func unitPaths(b *bundler, entry string) []string {
 	paths := []string{entry}
-	for id := range b.units.Map() {
+	for id := range b.units.Iterator() {
 		paths = append(paths, filepath.FromSlash(id))
 	}
 	return paths

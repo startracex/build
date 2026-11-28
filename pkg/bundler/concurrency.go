@@ -2,6 +2,7 @@ package bundler
 
 import (
 	"runtime"
+	"sort"
 
 	"github.com/startracex/build/pkg/asset"
 
@@ -62,4 +63,14 @@ func (b *bundler) unit(id string) *unit {
 func (b *bundler) assetUnit(id string) *asset.Unit {
 	au, _ := b.assets.Get(id)
 	return au
+}
+
+// unitIDs lists the loaded module ids in sorted order.
+func (b *bundler) unitIDs() []string {
+	ids := make([]string, 0, b.units.Len())
+	for id := range b.units.Iterator() {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }

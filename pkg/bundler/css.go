@@ -316,7 +316,7 @@ func stripCharset(text string) string {
 // sortedAssetIDs lists loaded asset keys so output order stays deterministic.
 func (b *bundler) sortedAssetIDs() []string {
 	ids := make([]string, 0, b.assets.Len())
-	for id := range b.assets.Map() {
+	for id := range b.assets.Iterator() {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
