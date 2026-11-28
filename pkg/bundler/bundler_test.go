@@ -44,8 +44,9 @@ func TestBuildToWritesFiles(t *testing.T) {
 			Declaration: new(true),
 		}},
 		Plugins: []plugin.Plugin{{
-			GenerateBundle: func(_ plugin.HookCtx, files []plugin.File) ([]plugin.File, error) {
-				return append(files, plugin.File{Path: filepath.Join(dir, "dist", "extra.txt"), Data: "extra\n"}), nil
+			GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+				files[filepath.Join(dir, "dist", "extra.txt")] = plugin.File{Data: "extra\n"}
+				return files, nil
 			},
 		}},
 	}, func(file Output) error {
@@ -377,13 +378,15 @@ export const sum = fromFile + virtualVal;
 		Transform: func(_ plugin.HookCtx, code, _ string) (string, *sourcemap.Map, error) {
 			return code + "\n" + markerTransform + "\n", nil, nil
 		},
-		GenerateBundle: func(_ plugin.HookCtx, files []plugin.File) ([]plugin.File, error) {
-			for i := range files {
-				if strings.HasSuffix(files[i].Path, ".js") {
-					files[i].Data += "\n" + markerBundle + "\n"
+		GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+			for key, file := range files {
+				if strings.HasSuffix(key, ".js") {
+					file.Data += "\n" + markerBundle + "\n"
+					files[key] = file
 				}
 			}
-			return append(files, plugin.File{Path: filepath.Join(dir, "extra.txt"), Data: "extra\n"}), nil
+			files[filepath.Join(dir, "extra.txt")] = plugin.File{Data: "extra\n"}
+			return files, nil
 		},
 	}}
 

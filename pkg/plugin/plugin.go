@@ -11,17 +11,20 @@ type HookCtx struct {
 	Context context.Context
 }
 
-// File is one emitted output file passed to GenerateBundle hooks.
+// File is one emitted output file passed to GenerateBundle hooks. The map key
+// is the stable identity of the file and stays the original output name.
 type File struct {
-	Path string
-	Data string
+	// FileName is the final output path. Empty means the map key; set it to
+	// rename the output, and Result.Sources and Result.Manifest follow the new name.
+	FileName string
+	Data     string
 }
 
 // Plugin groups optional build hooks. Nil function fields are skipped.
 // A build loads modules on several workers, so Resolve, Load, and Transform are called concurrently
 // and must be safe for concurrent use; GenerateBundle runs once, after every file is emitted.
 type Plugin struct {
-	GenerateBundle func(ctx HookCtx, files []File) ([]File, error)
+	GenerateBundle func(ctx HookCtx, files map[string]File) (map[string]File, error)
 	Load           func(ctx HookCtx, id string) (code string, ok bool, err error)
 	Resolve        func(ctx HookCtx, source, importer string) (id string, external bool, ok bool, err error)
 	Transform      func(ctx HookCtx, code, id string) (codeOut string, mapOut *sourcemap.Map, err error)
@@ -77,7 +80,7 @@ func RunTransform(plugins []Plugin, ctx HookCtx, code, sourceText, id string, pr
 }
 
 // RunGenerateBundle runs GenerateBundle on every plugin that defines it, in order.
-func RunGenerateBundle(plugins []Plugin, ctx HookCtx, files []File) ([]File, error) {
+func RunGenerateBundle(plugins []Plugin, ctx HookCtx, files map[string]File) (map[string]File, error) {
 	var err error
 	for _, p := range plugins {
 		if p.GenerateBundle == nil {

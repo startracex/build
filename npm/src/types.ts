@@ -12,7 +12,8 @@ export interface SourceMap {
 }
 
 export interface File {
-	path: string;
+	/** Final output path. Set it to rename a file; empty means the record key. */
+	fileName?: string;
 	data: string;
 }
 
@@ -61,7 +62,7 @@ export interface Plugin {
 	resolve?(source: string, importer: string): { id?: string; external?: boolean; ok?: boolean } | null | undefined;
 	load?(id: string): { code: string } | null | undefined;
 	transform?(code: string, id: string): { code?: string; map?: SourceMap | string } | null | undefined;
-	generateBundle?(files: File[]): File[];
+	generateBundle?(files: Record<string, File>): Record<string, File>;
 }
 
 export interface BuildOptions {

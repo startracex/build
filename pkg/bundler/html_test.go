@@ -204,10 +204,11 @@ func TestHTMLEntryReachesGenerateBundle(t *testing.T) {
 		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
 		Plugins: []plugin.Plugin{{
 			Name: "inject",
-			GenerateBundle: func(_ plugin.HookCtx, files []plugin.File) ([]plugin.File, error) {
-				for i := range files {
-					if strings.HasSuffix(files[i].Path, ".html") {
-						files[i].Data = strings.Replace(files[i].Data, "</body>", "<p>injected</p></body>", 1)
+			GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+				for key, file := range files {
+					if strings.HasSuffix(key, ".html") {
+						file.Data = strings.Replace(file.Data, "</body>", "<p>injected</p></body>", 1)
+						files[key] = file
 					}
 				}
 				return files, nil
@@ -286,13 +287,27 @@ func TestHTMLImportIsAsset(t *testing.T) {
 	}
 }
 
-func TestRemapRenamedOutputsFollowsContent(t *testing.T) {
+func TestGenerateBundleFileNameFollowsSources(t *testing.T) {
 	result := &Result{
-		Files:    []Output{{Path: "dist/main.abc.js", Data: "code"}},
+		Files:    []Output{{Path: "dist/main.js", Data: "code"}},
 		Sources:  map[string]string{"/src/main.ts": "dist/main.js"},
 		Manifest: map[string]string{"/src/main.ts": "dist/main.js"},
 	}
-	remapRenamedOutputs([]Output{{Path: "dist/main.js", Data: "code"}}, result)
+	err := applyGenerateBundle([]plugin.Plugin{{
+		GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+			files["dist/main.js"] = plugin.File{Data: "rewritten code", FileName: "dist/main.abc.js"}
+			return files, nil
+		},
+	}}, plugin.HookCtx{}, result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result.Files[0].Path; got != "dist/main.abc.js" {
+		t.Fatalf("output path = %q", got)
+	}
+	if got := result.Files[0].Data; got != "rewritten code" {
+		t.Fatalf("output data = %q", got)
+	}
 	if got := result.Sources["/src/main.ts"]; got != "dist/main.abc.js" {
 		t.Fatalf("sources = %q", got)
 	}

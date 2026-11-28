@@ -223,21 +223,23 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 		if outputs[0].Manifest {
 			result.Files = append(result.Files, manifestOutput(outputs[0], result.Manifest)...)
 		}
-		hookCtx := plugin.HookCtx{Context: ctx}
-		var before []Output
-		if len(opts.Plugins) > 0 {
-			before = slices.Clone(result.Files)
+		mangleTopLevel := map[string]struct{}{}
+		for _, f := range result.Files {
+			if outputs[0].Format != FormatIIFE {
+				mangleTopLevel[f.Path] = struct{}{}
+			}
 		}
-		if err := applyGenerateBundle(opts.Plugins, hookCtx, result); err != nil {
+		if err := b.minifyFiles(result, mangleTopLevel); err != nil {
 			return nil, err
 		}
-		remapRenamedOutputs(before, result)
-		if err := b.minifyFiles(result); err != nil {
+		hookCtx := plugin.HookCtx{Context: ctx}
+		if err := applyGenerateBundle(opts.Plugins, hookCtx, result); err != nil {
 			return nil, err
 		}
 		return result.finishResult(write)
 	}
 	merged := &Result{Manifest: map[string]string{}, Sources: b.sources}
+	mangleTopLevel := map[string]struct{}{}
 	// Manifest files are written after the pages so a page is listed in them.
 	type manifestTarget struct {
 		out      OutputOptions
@@ -259,6 +261,11 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 				if err := b.emitEntryCSS(sub, jsOut, root); err != nil {
 					return nil, err
 				}
+			}
+		}
+		for _, f := range sub.Files {
+			if out.Format != FormatIIFE {
+				mangleTopLevel[f.Path] = struct{}{}
 			}
 		}
 		merged.Files = append(merged.Files, sub.Files...)
@@ -291,16 +298,11 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 			merged.Files = append(merged.Files, file)
 		}
 	}
-	hookCtx := plugin.HookCtx{Context: ctx}
-	var before []Output
-	if len(opts.Plugins) > 0 {
-		before = slices.Clone(merged.Files)
-	}
-	if err := applyGenerateBundle(opts.Plugins, hookCtx, merged); err != nil {
+	if err := b.minifyFiles(merged, mangleTopLevel); err != nil {
 		return nil, err
 	}
-	remapRenamedOutputs(before, merged)
-	if err := b.minifyFiles(merged); err != nil {
+	hookCtx := plugin.HookCtx{Context: ctx}
+	if err := applyGenerateBundle(opts.Plugins, hookCtx, merged); err != nil {
 		return nil, err
 	}
 	return merged.finishResult(write)
@@ -996,35 +998,33 @@ func combineResolveHook(ctx context.Context, plugins []plugin.Plugin, user func(
 	}
 }
 
-// remapRenamedOutputs points Sources and Manifest at the name a plugin gave a file it moved, so a hook
-// that hashes or renames outputs leaves no stale path behind. Content is the only link left once the old
-// name is gone, and a file whose text the hook also edited cannot be matched.
-func remapRenamedOutputs(before []Output, result *Result) {
-	if len(before) == 0 {
-		return
+// applyGenerateBundle runs the hooks and installs their file set. The map key is
+// the stable identity of a file; a hook renames it through FileName, and Sources
+// and Manifest follow that rename by key.
+func applyGenerateBundle(plugins []plugin.Plugin, ctx plugin.HookCtx, result *Result) error {
+	if len(plugins) == 0 {
+		return nil
 	}
-	present := make(map[string]bool, len(result.Files))
-	byData := make(map[string]string, len(result.Files))
-	for _, file := range result.Files {
-		present[file.Path] = true
-		if file.Data == "" {
-			continue
-		}
-		if _, seen := byData[file.Data]; !seen {
-			byData[file.Data] = file.Path
-		}
+	files := make(map[string]plugin.File, len(result.Files))
+	for _, f := range result.Files {
+		files[f.Path] = plugin.File{FileName: f.Path, Data: f.Data}
 	}
-	renames := map[string]string{}
-	for _, file := range before {
-		if file.Data == "" || present[file.Path] {
-			continue
-		}
-		if moved, ok := byData[file.Data]; ok && moved != file.Path {
-			renames[file.Path] = moved
-		}
+	out, err := plugin.RunGenerateBundle(plugins, ctx, files)
+	if err != nil {
+		return err
 	}
-	if len(renames) == 0 {
-		return
+	renames := make(map[string]string, len(out))
+	result.Files = result.Files[:0]
+	for _, key := range slices.Sorted(maps.Keys(out)) {
+		f := out[key]
+		path := f.FileName
+		if path == "" {
+			path = key
+		}
+		if key != path {
+			renames[key] = path
+		}
+		result.Files = append(result.Files, Output{Path: path, Data: f.Data})
 	}
 	for key, value := range result.Sources {
 		if moved, ok := renames[value]; ok {
@@ -1035,24 +1035,6 @@ func remapRenamedOutputs(before []Output, result *Result) {
 		if moved, ok := renames[value]; ok {
 			result.Manifest[key] = moved
 		}
-	}
-}
-
-func applyGenerateBundle(plugins []plugin.Plugin, ctx plugin.HookCtx, result *Result) error {
-	if len(plugins) == 0 {
-		return nil
-	}
-	files := make([]plugin.File, len(result.Files))
-	for i, f := range result.Files {
-		files[i] = plugin.File{Path: f.Path, Data: f.Data}
-	}
-	out, err := plugin.RunGenerateBundle(plugins, ctx, files)
-	if err != nil {
-		return err
-	}
-	result.Files = result.Files[:0]
-	for _, f := range out {
-		result.Files = append(result.Files, Output{Path: f.Path, Data: f.Data})
 	}
 	if result.entry != "" {
 		for _, f := range result.Files {

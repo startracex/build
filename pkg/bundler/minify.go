@@ -25,7 +25,7 @@ type minifiedFile struct {
 
 // minifyFiles shrinks every emitted JavaScript file and folds the shrink into its source map.
 // Top-level names are private to each emitted file, so they are renamed as well.
-func (b *bundler) minifyFiles(result *Result) error {
+func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}) error {
 	if result == nil || !b.opts.Minify {
 		return nil
 	}
@@ -53,7 +53,14 @@ func (b *bundler) minifyFiles(result *Result) error {
 			return nil
 		}
 		code, trailer := splitSourceMappingURL(file.Data)
-		res, err := minify.Minify(code, minify.Options{Compress: true, Mangle: true, MangleTopLevel: true})
+		// An IIFE declares its global name as a top-level var; renaming it would
+		// break consumers. The wrapped body is function scoped and still mangled.
+		_, mt := mangleTopLevel[file.Path]
+		res, err := minify.Minify(code, minify.Options{
+			Compress:       true,
+			Mangle:         true,
+			MangleTopLevel: mt,
+		})
 		if err != nil {
 			return fmt.Errorf("minify %s: %w", file.Path, err)
 		}

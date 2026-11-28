@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/startracex/build/pkg/plugin"
 	"github.com/startracex/build/pkg/sourcemap"
 )
 
@@ -146,5 +147,141 @@ console.log(m.answer === 42 ? "ok" : "bad");
 	}
 	if strings.TrimSpace(out) != "ok" {
 		t.Fatalf("minified library behaved differently: %s", out)
+	}
+}
+
+func TestMinifyIIFEKeepsGlobalName(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 42;`)
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Minify:  true,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			OutFile:   filepath.Join(dir, "out.js"),
+			Format:    FormatIIFE,
+			Name:      "MyBundle",
+			SourceMap: new(true),
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := outputNamed(t, result.Files, "out.js")
+	if !strings.Contains(code, "var MyBundle=") {
+		t.Fatalf("IIFE global name was renamed: %s", code)
+	}
+	if strings.Contains(code, "module") {
+		t.Fatalf("IIFE body was not mangled: %s", code)
+	}
+	check := runNodeExt(t, code, "js", `
+const fs = require("fs");
+const vm = require("vm");
+const sandbox = {};
+vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8"), sandbox);
+console.log(JSON.stringify({ bundle: !!sandbox.MyBundle, value: sandbox.MyBundle && sandbox.MyBundle.value }));
+`)
+	if got := strings.TrimSpace(check); got != `{"bundle":true,"value":42}` {
+		t.Fatalf("minified IIFE runtime = %s", got)
+	}
+	raw := outputNamed(t, result.Files, "out.js.map")
+	if !strings.Contains(raw, "index.ts") || strings.Contains(raw, `"minify"`) {
+		t.Fatalf("map lost its sources: %s", raw)
+	}
+}
+
+func TestMinifyKeepsFormatPerOutput(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.ts"), minifyEntry)
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Minify:  true,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{
+			{OutFile: filepath.Join(dir, "out.js"), Format: FormatIIFE, Name: "MyBundle"},
+			{OutFile: filepath.Join(dir, "out.mjs"), Format: FormatESM},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	iife := outputNamed(t, result.Files, "out.js")
+	esm := outputNamed(t, result.Files, "out.mjs")
+	if !strings.Contains(iife, "var MyBundle=") {
+		t.Fatalf("IIFE global name was renamed: %s", iife)
+	}
+	if strings.Contains(esm, "greet") || strings.Contains(esm, "doubled") {
+		t.Fatalf("ESM top-level names were not mangled: %s", esm)
+	}
+	if !strings.Contains(esm, "add") {
+		t.Fatalf("exported name was renamed: %s", esm)
+	}
+}
+
+func TestMinifyFormatSurvivesGenerateBundleRename(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 42;`)
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Minify:  true,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			OutFile: filepath.Join(dir, "out.js"),
+			Format:  FormatIIFE,
+			Name:    "MyBundle",
+		}},
+		Plugins: []plugin.Plugin{{
+			GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+				for key, f := range files {
+					if strings.HasSuffix(key, "out.js") {
+						f.FileName = filepath.Join(dir, "renamed.js")
+						files[key] = f
+					}
+				}
+				return files, nil
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := outputNamed(t, result.Files, "renamed.js")
+	if !strings.Contains(code, "var MyBundle=") {
+		t.Fatalf("renamed IIFE lost its global name: %s", code)
+	}
+	entry := filepath.ToSlash(filepath.Join(dir, "index.ts"))
+	if got := result.Sources[entry]; !strings.HasSuffix(got, "renamed.js") {
+		t.Fatalf("Sources did not follow FileName: %q", got)
+	}
+}
+
+func TestGenerateBundleSeesMinifiedJS(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.ts"), minifyEntry)
+	var seen string
+	_, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Minify:  true,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{OutFile: filepath.Join(dir, "out.mjs")}},
+		Plugins: []plugin.Plugin{{
+			GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+				for key, file := range files {
+					if strings.HasSuffix(key, "out.mjs") {
+						seen = file.Data
+					}
+				}
+				return files, nil
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(seen, "greet") || strings.Contains(seen, "doubled") {
+		t.Fatalf("hook saw unminified code: %s", seen)
+	}
+	if strings.Count(seen, "\n") > 2 {
+		t.Fatalf("hook saw unminified whitespace: %s", seen)
 	}
 }

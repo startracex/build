@@ -272,9 +272,9 @@ The output does not depend on the worker count: parallelism changes the schedule
 
 `Options.Plugins` (`pkg/plugin`): `Resolve`, `Load`, `Transform`, `GenerateBundle`.
 
-Order: **transpile → Transform → define/drop (with branch fold) → link/wrap → source maps → pages → GenerateBundle**.
+Order: **transpile → Transform → define/drop (with branch fold) → link/wrap → source maps → pages → Minify → GenerateBundle**.
 
-`GenerateBundle` sees every emitted file, HTML pages included, so a hook can rewrite a page in the same pass as the scripts it loads. When a hook renames a file without changing its text, `Result.Sources` and `Result.Manifest` follow the new name; a file whose text the hook also rewrote cannot be matched, so the hook owns the paths it invented.
+`GenerateBundle` sees every emitted file, HTML pages included, after JS and CSS have been minified, so a hook can rewrite a page in the same pass as the scripts it loads. It receives and returns a map keyed by output path; the key is the stable identity of a file. Set `File.FileName` to rename or hash a file, and `Result.Sources` and `Result.Manifest` follow the new name even when the hook also rewrote the file's text. A file added by a hook uses its map key as the name unless it sets `FileName`.
 
 ### Define and drop
 

@@ -312,19 +312,30 @@ func pluginsFromJS(value js.Value) ([]plugin.Plugin, error) {
 			}
 		}
 		if fn, ok := hookFn(item, "generateBundle"); ok {
-			p.GenerateBundle = func(_ plugin.HookCtx, files []plugin.File) ([]plugin.File, error) {
-				items := make([]any, len(files))
-				for j, file := range files {
-					items[j] = map[string]any{"path": file.Path, "data": file.Data}
+			p.GenerateBundle = func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+				items := make(map[string]any, len(files))
+				for key, file := range files {
+					items[key] = map[string]any{
+						"fileName": file.FileName,
+						"data":     file.Data,
+					}
 				}
 				v, err := callJS(fn, js.ValueOf(items))
 				if err != nil {
 					return nil, err
 				}
-				out := make([]plugin.File, 0, v.Length())
-				for j := range v.Length() {
-					item := v.Index(j)
-					out = append(out, plugin.File{Path: stringField(item, "path"), Data: stringField(item, "data")})
+				if v.IsUndefined() || v.IsNull() {
+					return files, nil
+				}
+				keys := js.Global().Get("Object").Call("keys", v)
+				out := make(map[string]plugin.File, keys.Length())
+				for j := range keys.Length() {
+					key := keys.Index(j).String()
+					item := v.Get(key)
+					out[key] = plugin.File{
+						FileName: stringField(item, "fileName"),
+						Data:     stringField(item, "data"),
+					}
 				}
 				return out, nil
 			}
