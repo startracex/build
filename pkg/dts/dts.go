@@ -42,6 +42,7 @@ type Options struct {
 	// RootDir is the source root for declaration paths; empty falls back to the common directory of absPaths.
 	RootDir          string
 	CustomConditions []string
+	SingleThread     bool
 }
 
 // declarationCompilerOptions honours tsconfig type-checking and inference options and always sets the declaration-only switches.
@@ -102,11 +103,15 @@ func EmitProgram(ctx context.Context, absPaths []string, opts Options) (map[stri
 	if sourceRoot == "" {
 		sourceRoot = modpath.DisplayRoot(opts.CWD, absPaths)
 	}
+	singleThread := core.TSFalse
+	if opts.SingleThread {
+		singleThread = core.TSTrue
+	}
 	host := compiler.NewCompilerHost(fs, bundled.LibPath(), nil, nil, nil)
 	program, err := compiler.NewProgram(ctx, compiler.ProgramOptions{
 		Config:         tsoptions.NewParsedCommandLine(compilerOpts, roots, nil, tspath.RootedDirectoryPathFromAbsolute(sourceRoot), fs.CaseSensitivity()),
 		Host:           host,
-		SingleThreaded: core.TSTrue,
+		SingleThreaded: singleThread,
 	})
 	if err != nil {
 		return nil, err

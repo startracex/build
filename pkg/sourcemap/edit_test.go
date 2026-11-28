@@ -25,7 +25,7 @@ func TestApplyEditsKeepsInsertionOrder(t *testing.T) {
 	const n = 32
 	edits := make([]Edit, 0, n)
 	want := "xy"
-	for i := 0; i < n; i++ {
+	for i := range n {
 		text := string(rune('A' + i))
 		edits = append(edits, Edit{Start: 2, End: 2, Text: text})
 		want += text

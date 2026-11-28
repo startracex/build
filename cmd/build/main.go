@@ -110,8 +110,8 @@ func hoistFlags(flags []cli.Flag, args []string) []string {
 // value as in "--outdir=dist".
 func optionName(arg string) (string, bool) {
 	name := strings.TrimLeft(arg, "-")
-	if eq := strings.IndexByte(name, '='); eq >= 0 {
-		return name[:eq], true
+	if before, _, ok := strings.Cut(name, "="); ok {
+		return before, true
 	}
 	return name, false
 }

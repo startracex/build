@@ -25,7 +25,7 @@ func StripShebang(js string) string {
 // StripSourceMappingComment removes //# and legacy //@ sourceMappingURL comments in line and block form; line terminators follow JavaScript rules (LF, CR, CRLF, LS, PS), and a comment ends at its own terminator so trailing code stays.
 func StripSourceMappingComment(src string) string {
 	// Fast path: most modules carry no source map comment at all.
-	if !strings.Contains(src, "sourceMappingURL=") {
+	if strings.LastIndex(src, "sourceMappingURL=") == -1 {
 		return src
 	}
 	exotic := strings.ContainsRune(src, '\u2028') || strings.ContainsRune(src, '\u2029')

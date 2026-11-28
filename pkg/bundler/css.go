@@ -305,11 +305,11 @@ func stripCharset(text string) string {
 		if !strings.HasPrefix(strings.ToLower(trimmed), "@charset") {
 			return text
 		}
-		end := strings.IndexByte(trimmed, ';')
-		if end < 0 {
+		_, after, ok := strings.Cut(trimmed, ";")
+		if !ok {
 			return text
 		}
-		text = trimmed[end+1:]
+		text = after
 	}
 }
 

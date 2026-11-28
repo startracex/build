@@ -276,7 +276,7 @@ func assetRefs(dir string, tag htmlTag) []htmlRef {
 // parseSrcset splits "url descriptor, url descriptor" and resolves the local URLs.
 func parseSrcset(dir, value string) []srcsetItem {
 	var items []srcsetItem
-	for _, part := range strings.Split(value, ",") {
+	for part := range strings.SplitSeq(value, ",") {
 		fields := strings.Fields(part)
 		if len(fields) == 0 {
 			continue

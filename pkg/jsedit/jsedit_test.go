@@ -1,6 +1,55 @@
 package jsedit
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/startracex/tsgo/pkg/ast"
+)
+
+// TestParseEmittedJSAcceptsJSX pins the grammar emitted code is read with: ScriptKindJS is the JSX
+// language variant, so JSX-preserved output becomes a real element tree instead of a relational
+// expression. A dependency bump that flipped the variant would silently corrupt every rewrite that
+// trusts these positions, so this test guards the assumption rather than the function.
+func TestParseEmittedJSAcceptsJSX(t *testing.T) {
+	src := `export const App = () => <div className="x">{name}</div>;`
+	file := ParseEmittedJS(src)
+	if diags := file.Diagnostics(); len(diags) != 0 {
+		t.Fatalf("diagnostics: %v", diags)
+	}
+	if !containsJSX(file.AsNode()) {
+		t.Fatalf("JSX was not parsed as an element:\n%s", src)
+	}
+}
+
+// TestParseEmittedJSLeavesDiagnosticsToCaller records why every caller has to check: the function
+// parses with the JSX grammar and reports nothing, so TypeScript-only syntax comes back as a broken
+// tree plus diagnostics rather than as an error.
+func TestParseEmittedJSLeavesDiagnosticsToCaller(t *testing.T) {
+	file := ParseEmittedJS(`const a = <Foo>bar;`)
+	if len(file.Diagnostics()) == 0 {
+		t.Fatal("a type assertion must leave diagnostics behind")
+	}
+	if !containsJSX(file.AsNode()) {
+		t.Fatal("the assertion was expected to parse as an element")
+	}
+}
+
+// containsJSX reports whether n or any child is a JSX node.
+func containsJSX(n *ast.Node) bool {
+	if n == nil {
+		return false
+	}
+	switch n.Kind {
+	case ast.KindJsxElement, ast.KindJsxSelfClosingElement, ast.KindJsxFragment:
+		return true
+	}
+	found := false
+	n.ForEachChild(func(child *ast.Node) bool {
+		found = containsJSX(child)
+		return found
+	})
+	return found
+}
 
 func TestStripSourceMappingComment(t *testing.T) {
 	cases := []struct {

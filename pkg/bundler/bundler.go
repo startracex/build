@@ -576,13 +576,14 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 		}
 	}
 	verbatim := false
-	if b.outMode == ModeLib && moduleKind == core.ModuleKindCommonJS {
+	// Every later stage re-parses this text and trusts it, so a syntax error has to stop here;
+	// the CommonJS library path below skips the verbatim check, not this one.
+	emitted := jsedit.ParseEmittedJS(js)
+	if err := errorFromDiagnostics(path, js, emitted.Diagnostics()); err != nil {
+		return fmt.Errorf("parse emitted javascript: %w", err)
+	}
+	if b.outMode != ModeLib || moduleKind != core.ModuleKindCommonJS {
 		// A CommonJS conversion makes the emitted text authoritative.
-	} else {
-		emitted := jsedit.ParseEmittedJS(js)
-		if err := errorFromDiagnostics(path, js, emitted.Diagnostics()); err != nil {
-			return fmt.Errorf("parse emitted javascript: %w", err)
-		}
 		if body, ok := b.verbatimModule(path, src, file, js, emitted); ok {
 			// Keeping the source text preserves hand-minified code, comments, and formatting.
 			js, jsMap, verbatim = body, nil, true
