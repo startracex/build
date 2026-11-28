@@ -1,7 +1,6 @@
 package bundler
 
 import (
-	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -14,11 +13,11 @@ import (
 	"github.com/startracex/tsgo/pkg/core"
 )
 
-func (b *bundler) emitLibrary(entry string) (*Result, error) {
+func (b *emitter) emitLibrary(entry string) (*Result, error) {
 	if err := b.attachDeclarations(); err != nil {
 		return nil, err
 	}
-	root := modpath.DisplayRoot(b.cwd, unitPaths(b, entry))
+	root := modpath.DisplayRoot(b.cwd, b.unitPaths(entry))
 	if b.rootDir != "" {
 		root = b.rootDir
 	}
@@ -62,7 +61,7 @@ func (b *bundler) emitLibrary(entry string) (*Result, error) {
 				Path:   pathValue,
 				Ext:    modpath.Ext(jsRel),
 				Type:   "entry",
-				Format: string(b.format),
+				Format: string(b.output.Format),
 				Hash:   hash,
 			})
 			outPath = rendered
@@ -77,12 +76,12 @@ func (b *bundler) emitLibrary(entry string) (*Result, error) {
 	for _, id := range ids {
 		unit := b.unit(id)
 		abs := filepath.FromSlash(id)
-		js, err := rewriteRelativeSpecifiers(unit.code, abs, b, false)
+		js, err := rewriteRelativeSpecifiers(b.assetModule(id, unit), abs, b, false)
 		if err != nil {
 			return nil, err
 		}
 		wrapLines := 0
-		if b.format == FormatESM && isCommonJSSource(js) {
+		if b.output.Format == FormatESM && isCommonJSSource(js) {
 			js = wrapCommonJSForESM(js)
 			wrapLines = cjsWrapLines
 		}
@@ -114,19 +113,20 @@ func (b *bundler) emitLibrary(entry string) (*Result, error) {
 			mapData = sourcemap.ApplySourceMapConfig(mapData, mapSourceRoot, inlineSources, unit.source)
 			files = append(files, Output{Path: jsPath + ".map", Data: mapData.JSON()})
 		}
-		if b.output.declaration(b.compilerOpts) && strings.TrimSpace(unit.dts) != "" {
-			dts, err := rewriteRelativeSpecifiers(unit.dts, abs, b, true)
+		decl := b.declarations[id]
+		if b.output.declaration(b.compilerOpts) && strings.TrimSpace(decl.text) != "" {
+			dts, err := rewriteRelativeSpecifiers(decl.text, abs, b, true)
 			if err != nil {
 				return nil, err
 			}
 			dtsPath := modpath.ReplaceExt(jsPath, ".d.ts")
 			mapName := filepath.Base(dtsPath) + ".map"
-			if b.output.declarationMap(b.compilerOpts) && !unit.dtsMap.IsZero() {
+			if b.output.declarationMap(b.compilerOpts) && !decl.tsMap.IsZero() {
 				dts = strings.TrimRight(jsedit.StripSourceMappingComment(dts), "\n") + "\n//# sourceMappingURL=" + mapName + "\n"
 			}
 			files = append(files, Output{Path: dtsPath, Data: dts})
-			if b.output.declarationMap(b.compilerOpts) && !unit.dtsMap.IsZero() {
-				mapData := sourcemap.RelativizeSourceMap(unit.dtsMap, filepath.Base(dtsPath), mapDir, root)
+			if b.output.declarationMap(b.compilerOpts) && !decl.tsMap.IsZero() {
+				mapData := sourcemap.RelativizeSourceMap(decl.tsMap, filepath.Base(dtsPath), mapDir, root)
 				mapData = sourcemap.ApplySourceMapConfig(mapData, mapSourceRoot, inlineSources, unit.source)
 				files = append(files, Output{Path: dtsPath + ".map", Data: mapData.JSON()})
 			}
@@ -179,21 +179,8 @@ func libraryOutputRel(root, abs, depsDir string) string {
 	return filepath.Base(filepath.ToSlash(jsAbs))
 }
 
-func (b *bundler) uniqueOutputPath(path string) string {
-	if b.usedOutputPaths == nil {
-		b.usedOutputPaths = map[string]bool{}
-	}
-	if !b.usedOutputPaths[path] {
-		b.usedOutputPaths[path] = true
-		return path
-	}
-	ext := modpath.Ext(path)
-	stem := modpath.Stem(path)
-	for i := 2; ; i++ {
-		candidate := fmt.Sprintf("%s-%d%s", stem, i, ext)
-		if !b.usedOutputPaths[candidate] {
-			b.usedOutputPaths[candidate] = true
-			return candidate
-		}
-	}
+// uniqueOutputPath claims a rendered name for this output, deferring to the build-wide set so two
+// outputs never take one path.
+func (b *emitter) uniqueOutputPath(path string) string {
+	return b.state.reserve(path)
 }

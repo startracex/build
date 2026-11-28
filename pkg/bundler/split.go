@@ -17,8 +17,7 @@ import (
 )
 
 // emitSplit builds entry bundles plus shared/dynamic chunks; import() targets stay lazy and multi-entry modules are shared.
-func (b *bundler) emitSplit(entries []string) (*Result, error) {
-	b.chunkPaths = map[string]string{}
+func (b *emitter) emitSplit(entries []string) (*Result, error) {
 	graph := b.staticDeps()
 	asyncEdges := b.dynamicImportEdges()
 
@@ -190,10 +189,10 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 		if r, err := filepath.Rel(rootDir, modpath.JavascriptOutputAbs(e)); err == nil {
 			rel = filepath.ToSlash(r)
 		}
-		emitFmt := b.format
+		emitFmt := b.output.Format
 		linkFmt := emitFmt
 		if linkFmt == FormatIIFE || linkFmt == FormatUMD {
-			b.format = FormatCJS
+			linkFmt = FormatCJS
 		}
 		// Chunk imports resolve from the entry's output directory, which a name pattern can move; hashing changes only the file name.
 		entryRel, fullPath := b.renderedEntryRel(rel, emitFmt, "")
@@ -203,15 +202,11 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 				entryDir = filepath.Dir(r)
 			}
 		}
-		prevLinking := b.linkingChunk
-		if entryDir == "" {
-			b.linkingChunk = "index.js"
-		} else {
-			b.linkingChunk = entryDir + "/index.js"
+		chunk := "index.js"
+		if entryDir != "" {
+			chunk = entryDir + "/index.js"
 		}
-		linked, err := b.linkModules(modpath.ModuleID(e), nil)
-		b.linkingChunk = prevLinking
-		b.format = emitFmt
+		linked, err := b.linkModules(linkContext{format: linkFmt, chunk: chunk}, modpath.ModuleID(e), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -251,7 +246,7 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 }
 
 // entryOutputPath resolves a name template, EntryFileNames, or the rootDir-relative layout.
-func (b *bundler) entryOutputPath(defaultRel string, format Format, js string) string {
+func (b *emitter) entryOutputPath(defaultRel string, format Format, js string) string {
 	pattern := b.entryPattern()
 	if pattern == "" {
 		return filepath.Join(b.output.OutDir, filepath.FromSlash(defaultRel))
@@ -268,7 +263,7 @@ func (b *bundler) entryOutputPath(defaultRel string, format Format, js string) s
 }
 
 // entryPattern prefers the full-path --outfile template over OutDir-joined EntryFileNames.
-func (b *bundler) entryPattern() string {
+func (b *emitter) entryPattern() string {
 	if b.output.NameTemplate != "" {
 		return b.output.NameTemplate
 	}
@@ -276,7 +271,7 @@ func (b *bundler) entryPattern() string {
 }
 
 // renderedEntryRel renders an entry path without OutDir; fullPath marks a complete NameTemplate path.
-func (b *bundler) renderedEntryRel(defaultRel string, format Format, hash string) (string, bool) {
+func (b *emitter) renderedEntryRel(defaultRel string, format Format, hash string) (string, bool) {
 	pattern := b.entryPattern()
 	if pattern == "" {
 		return defaultRel, false
@@ -293,7 +288,7 @@ func (b *bundler) renderedEntryRel(defaultRel string, format Format, hash string
 }
 
 // chunkOutputRel returns an OutDir-relative chunk path, using the built-in layout when ChunkFileNames is empty.
-func (b *bundler) chunkOutputRel(name, path string, mods []string, fallback string) string {
+func (b *emitter) chunkOutputRel(name, path string, mods []string, fallback string) string {
 	if b.output.ChunkFileNames == "" {
 		return fallback
 	}
@@ -320,24 +315,30 @@ func entryRelPath(rootDir, abs string) string {
 	return modpath.BaseStem(p)
 }
 
-func (b *bundler) linkChunk(entryID, chunkRel string, preserve []string) (string, error) {
-	prev := b.linkingChunk
-	b.linkingChunk = chunkRel
-	js, err := b.linkModules(entryID, preserve)
-	b.linkingChunk = prev
+// linkChunk links one chunk in the output's own format, which is what the entry that imports it
+// expects; the chunk file itself is written without a wrapper.
+func (b *emitter) linkChunk(entryID, chunkRel string, preserve []string) (string, error) {
+	js, err := b.linkModules(linkContext{format: b.output.Format, chunk: chunkRel}, entryID, preserve)
 	if err != nil {
 		return "", err
 	}
 	return wrap.WrapFormat(js, string(FormatESM), ""), nil
 }
 
-// staticDeps maps each module to the modules it imports, resolving every specifier once per build.
-// Parsing and resolving are independent per module, so a concurrent build spreads them over workers;
-// the result is memoized because chunking and CSS both ask for it.
-func (b *bundler) staticDeps() map[string][]string {
-	if b.deps != nil {
-		return b.deps
-	}
+// staticDeps maps each module to the modules it imports. The graph is resolved once per build, since
+// chunking and CSS both ask for it, and both are read-only afterwards.
+func (b *emitter) staticDeps() map[string][]string {
+	return b.graph.deps()
+}
+
+// dynamicImportEdges lists import() targets; require() is synchronous and must not become a chunk root.
+func (b *emitter) dynamicImportEdges() map[string]map[string]bool {
+	return b.graph.asyncEdges()
+}
+
+// collectStaticDeps resolves every module's imports once. Parsing and resolving are independent per
+// module, so a concurrent build spreads them over workers.
+func (b *bundler) collectStaticDeps() map[string][]string {
 	ids := b.unitIDs()
 	out := make(map[string][]string, len(ids))
 	resolved := make([][]string, len(ids))
@@ -367,15 +368,11 @@ func (b *bundler) staticDeps() map[string][]string {
 			out[id] = resolved[i]
 		}
 	}
-	b.deps = out
 	return out
 }
 
-// dynamicImportEdges lists import() targets; require() is synchronous and must not become a chunk root.
-func (b *bundler) dynamicImportEdges() map[string]map[string]bool {
-	if b.asyncEdges != nil {
-		return b.asyncEdges
-	}
+// collectAsyncEdges lists the import() targets of every module.
+func (b *bundler) collectAsyncEdges() map[string]map[string]bool {
 	ids := b.unitIDs()
 	edges := make(map[string]map[string]bool, len(ids))
 	found := make([]map[string]bool, len(ids))
@@ -418,7 +415,6 @@ func (b *bundler) dynamicImportEdges() map[string]map[string]bool {
 			edges[id] = found[i]
 		}
 	}
-	b.asyncEdges = edges
 	return edges
 }
 
@@ -464,7 +460,7 @@ func shortHash(parts []string) string {
 	return hex.EncodeToString(h[:])[:8]
 }
 
-func (b *bundler) manualChunkName(moduleID string) string {
+func (b *emitter) manualChunkName(moduleID string) string {
 	if b == nil || len(b.output.ManualChunks) == 0 {
 		return ""
 	}

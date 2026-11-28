@@ -18,7 +18,7 @@ type styleResolver func(abs, suffix string) (string, error)
 
 // emitEntryCSS writes one concatenated stylesheet for an app entry. The text is rewritten before it is
 // named, so a change to a URL inside it also changes its hash.
-func (b *bundler) emitEntryCSS(result *Result, jsOut, entryAbs string) error {
+func (b *emitter) emitEntryCSS(result *Result, jsOut, entryAbs string) error {
 	if b.outMode != ModeApp {
 		return nil
 	}
@@ -50,7 +50,7 @@ func (b *bundler) emitEntryCSS(result *Result, jsOut, entryAbs string) error {
 
 // emitStyleFile writes one stylesheet the build copied, rewriting the URLs it points at for its own
 // output location. resolve emits or registers the files those URLs name.
-func (b *bundler) emitStyleFile(result *Result, au *asset.Unit, outRoot string, resolve styleResolver) (string, error) {
+func (b *emitter) emitStyleFile(result *Result, au *asset.Unit, outRoot string, resolve styleResolver) (string, error) {
 	outPath := filepath.Join(outRoot, filepath.FromSlash(au.OutRel))
 	if b.output.AssetFileNames != "" {
 		// The pattern carries a hash, so the directory comes first and the name from the final text.
@@ -73,7 +73,7 @@ func (b *bundler) emitStyleFile(result *Result, au *asset.Unit, outRoot string, 
 }
 
 // cssRoot returns the directory stylesheet names are rendered against.
-func (b *bundler) cssRoot(entryAbs string) string {
+func (b *emitter) cssRoot(entryAbs string) string {
 	if b.rootDir != "" {
 		return b.rootDir
 	}
@@ -81,7 +81,7 @@ func (b *bundler) cssRoot(entryAbs string) string {
 }
 
 // styleDir returns the directory the entry stylesheet goes to, before its name is known.
-func (b *bundler) styleDir(jsOut, rel, outRoot string) string {
+func (b *emitter) styleDir(jsOut, rel, outRoot string) string {
 	if b.output.AssetFileNames != "" {
 		return filepath.Dir(b.stylePatternName(rel, "", outRoot))
 	}
@@ -92,7 +92,7 @@ func (b *bundler) styleDir(jsOut, rel, outRoot string) string {
 }
 
 // stylePath returns the entry stylesheet's path once its text, and so its hash, is final.
-func (b *bundler) stylePath(jsOut, rel, outRoot, text string) string {
+func (b *emitter) stylePath(jsOut, rel, outRoot, text string) string {
 	if b.output.AssetFileNames != "" {
 		return b.stylePatternName(rel, output.ContentHash(text), outRoot)
 	}
@@ -104,13 +104,13 @@ func (b *bundler) stylePath(jsOut, rel, outRoot, text string) string {
 
 // stylePatternName renders AssetFileNames for a stylesheet; hash may be empty when only the directory
 // matters. The result is joined with the output root.
-func (b *bundler) stylePatternName(rel, hash, outRoot string) string {
+func (b *emitter) stylePatternName(rel, hash, outRoot string) string {
 	rendered := output.RenderFileName(b.output.AssetFileNames, output.FileNameParts{
 		Name:   modpath.BaseStem(rel),
 		Path:   modpath.Stem(filepath.ToSlash(rel)),
 		Ext:    ".css",
 		Type:   "asset",
-		Format: string(b.format),
+		Format: string(b.output.Format),
 		Hash:   hash,
 	})
 	return filepath.Join(outRoot, filepath.FromSlash(rendered))
@@ -118,7 +118,7 @@ func (b *bundler) stylePatternName(rel, hash, outRoot string) string {
 
 // cssForEntry concatenates the stylesheets an entry reaches, in the order the cascade expects, with
 // every URL rewritten to resolve from outPath.
-func (b *bundler) cssForEntry(entryAbs, outPath string) (string, map[string]bool, error) {
+func (b *emitter) cssForEntry(entryAbs, outPath string) (string, map[string]bool, error) {
 	parts := make([]string, 0, 4)
 	sources := map[string]bool{}
 	for _, id := range b.cssOrder(entryAbs) {
@@ -139,7 +139,7 @@ func (b *bundler) cssForEntry(entryAbs, outPath string) (string, map[string]bool
 
 // cssOrder lists the stylesheets an entry reaches, dependencies first, following the import order of
 // each module so a later import still wins the cascade.
-func (b *bundler) cssOrder(entryAbs string) []string {
+func (b *emitter) cssOrder(entryAbs string) []string {
 	graph := b.staticDeps()
 	var order []string
 	seen := map[string]bool{}
@@ -162,7 +162,7 @@ func (b *bundler) cssOrder(entryAbs string) []string {
 
 // processCSS rewrites one stylesheet: a local @import is replaced by the file it names, and every other
 // URL the build owns is pointed at its emitted copy. Bytes outside those ranges are kept as written.
-func (b *bundler) processCSS(src, srcPath, outPath string, seen map[string]bool, resolve styleResolver) (string, error) {
+func (b *emitter) processCSS(src, srcPath, outPath string, seen map[string]bool, resolve styleResolver) (string, error) {
 	refs := css.Refs(src)
 	if len(refs) == 0 {
 		return src, nil
@@ -199,7 +199,7 @@ func (b *bundler) processCSS(src, srcPath, outPath string, seen map[string]bool,
 // inlineImport replaces one @import statement with the stylesheet it names, wrapped in the at-rules
 // its condition asks for. A local import that cannot be read fails the build, since the output would
 // otherwise point at a file it never emitted.
-func (b *bundler) inlineImport(abs string, ref css.Ref, srcPath, outPath string, seen map[string]bool, resolve styleResolver) (string, error) {
+func (b *emitter) inlineImport(abs string, ref css.Ref, srcPath, outPath string, seen map[string]bool, resolve styleResolver) (string, error) {
 	id := modpath.ModuleID(abs)
 	if seen[id] {
 		return "", fmt.Errorf("%s: @import %q is circular", srcPath, ref.Value)
@@ -220,7 +220,7 @@ func (b *bundler) inlineImport(abs string, ref css.Ref, srcPath, outPath string,
 
 // styleURL returns a resolver that emits the file one stylesheet URL names and points at it from
 // cssDir, or under the public path when one is set.
-func (b *bundler) styleURL(cssDir string) styleResolver {
+func (b *emitter) styleURL(cssDir string) styleResolver {
 	return func(abs, suffix string) (string, error) {
 		if err := b.loadAsset(abs, asset.URL); err != nil {
 			return "", err
@@ -230,9 +230,9 @@ func (b *bundler) styleURL(cssDir string) styleResolver {
 			return "", fmt.Errorf("no asset for %s", abs)
 		}
 		if b.output.PublicPath != "" {
-			return asset.JoinPublicPath(b.output.PublicPath, unit.OutRel) + suffix, nil
+			return asset.JoinPublicPath(b.output.PublicPath, unit.OutPath(b.output.AssetFileNames)) + suffix, nil
 		}
-		target := filepath.Join(b.outputRoot(), filepath.FromSlash(unit.OutRel))
+		target := filepath.Join(b.outputRoot(), filepath.FromSlash(unit.OutPath(b.output.AssetFileNames)))
 		return relativeURL(cssDir, target) + suffix, nil
 	}
 }
@@ -314,7 +314,7 @@ func stripCharset(text string) string {
 }
 
 // sortedAssetIDs lists loaded asset keys so output order stays deterministic.
-func (b *bundler) sortedAssetIDs() []string {
+func (b *emitter) sortedAssetIDs() []string {
 	ids := make([]string, 0, b.assets.Len())
 	for id := range b.assets.Iterator() {
 		ids = append(ids, id)

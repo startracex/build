@@ -25,17 +25,54 @@ const (
 	CSS
 )
 
-// Unit is one loaded asset module.
+// Unit is one loaded asset module. It holds only what the source file decides, so a single unit
+// serves every output of a build; the emitted name and the URL an importer sees are rendered per
+// output by OutPath and JSModule.
 type Unit struct {
-	Kind     Kind
-	JSModule string // synthetic ESM for the importer
-	OutRel   string // relative emit path
-	// Rel is the source-relative name the output path was rendered from, kept so a caller that
+	Kind Kind
+	// OutRel is the emit path under the built-in layout, which depends on the content alone.
+	OutRel string
+	// Rel is the source-relative name the output path is rendered from, kept so a caller that
 	// rewrites the content can render the name again with a hash of the text it actually writes.
 	Rel    string
 	Source string // absolute source path
 	Text   string // for raw
 	Data   []byte
+	// hash is the content hash an AssetFileNames pattern substitutes.
+	hash string
+}
+
+// OutPath returns the emit path one output gives this asset. An empty pattern keeps the built-in
+// content-hashed name, which no output can change.
+func (u *Unit) OutPath(assetFileNames string) string {
+	if assetFileNames == "" {
+		return u.OutRel
+	}
+	hash := ""
+	if output.HasHashPlaceholder(assetFileNames) {
+		hash = u.hash
+	}
+	return filepath.ToSlash(output.RenderFileName(assetFileNames, output.FileNameParts{
+		Name: modpath.BaseStem(u.Rel),
+		Path: modpath.Stem(u.Rel),
+		Ext:  modpath.Ext(u.Rel),
+		Type: "asset",
+		Hash: hash,
+	}))
+}
+
+// JSModule returns the synthetic module an importer of this asset receives. A ?url import carries
+// the public path and the emitted name, so its text differs between outputs even though the loaded
+// unit does not.
+func (u *Unit) JSModule(publicPath, assetFileNames string) string {
+	switch u.Kind {
+	case Raw:
+		return "export default " + strconv.Quote(u.Text) + ";\n"
+	case CSS:
+		return "export {};\n"
+	default:
+		return "export default " + strconv.Quote(JoinPublicPath(publicPath, u.OutPath(assetFileNames))) + ";\n"
+	}
 }
 
 // Query holds ?raw / ?url flags from an import specifier.
@@ -120,12 +157,12 @@ func JoinPublicPath(public, rel string) string {
 	return public + "/" + strings.TrimPrefix(rel, "/")
 }
 
-// Load reads an asset through fs and returns the unit plus synthetic ESM; a nil fs reads the OS file system.
-// assetFileNames overrides the default source-relative hashed name with a filename pattern.
-func Load(fs vfs.FS, abs string, kind Kind, rootDir, publicPath, assetFileNames string) (*Unit, string, error) {
+// Load reads an asset through fs and returns the unit. A nil fs reads the OS file system. The unit
+// holds no output setting: OutPath and JSModule render one output's view of it.
+func Load(fs vfs.FS, abs string, kind Kind, rootDir string) (*Unit, error) {
 	data, err := modpath.ReadFile(fs, abs)
 	if err != nil {
-		return nil, "", fmt.Errorf("read asset %s: %w", abs, err)
+		return nil, fmt.Errorf("read asset %s: %w", abs, err)
 	}
 	rel := tspath.GetBaseFileName(abs)
 	if rootDir != "" && tspath.PathIsAbsolute(rootDir) == tspath.PathIsAbsolute(abs) {
@@ -134,66 +171,26 @@ func Load(fs vfs.FS, abs string, kind Kind, rootDir, publicPath, assetFileNames 
 		}
 	}
 	rel = tspath.NormalizeSlashes(rel)
-	sourceRel := rel
-	switch {
-	case assetFileNames != "":
-		hash := ""
-		if output.HasHashPlaceholder(assetFileNames) {
-			hash = output.ContentHash(string(data))
-		}
-		stem := modpath.Stem(rel)
-		rel = filepath.ToSlash(output.RenderFileName(assetFileNames, output.FileNameParts{
-			Name: modpath.BaseStem(rel),
-			Path: stem,
-			Ext:  modpath.Ext(rel),
-			Type: "asset",
-			Hash: hash,
-		}))
-	case kind == URL || (kind != Raw && kind != CSS):
-		rel = hashedRel(rel, data)
+	if kind != Raw && kind != CSS {
+		// An unknown kind reaches emit as a URL, which is the only form that names a file.
+		kind = URL
 	}
-	au := &Unit{Kind: kind, Source: abs, Data: data, OutRel: rel, Rel: sourceRel}
-	var js string
-	switch kind {
-	case Raw:
+	outRel := rel
+	if kind == URL {
+		outRel = hashedRel(rel, data)
+	}
+	au := &Unit{
+		Kind:   kind,
+		Source: abs,
+		Data:   data,
+		OutRel: outRel,
+		Rel:    rel,
+		hash:   output.ContentHash(string(data)),
+	}
+	if kind == Raw {
 		au.Text = string(data)
-		js = "export default " + strconv.Quote(au.Text) + ";\n"
-	case CSS:
-		js = "export {};\n"
-	case URL:
-		url := JoinPublicPath(publicPath, rel)
-		js = "export default " + strconv.Quote(url) + ";\n"
-	default:
-		url := JoinPublicPath(publicPath, rel)
-		js = "export default " + strconv.Quote(url) + ";\n"
-		au.Kind = URL
 	}
-	au.JSModule = js
-	return au, js, nil
-}
-
-// EmitFile is one emitted asset file on disk.
-type EmitFile struct {
-	Path string
-	Data string
-}
-
-// CollectEmit builds output files and a manifest from loaded assets.
-func CollectEmit(assets map[string]*Unit, outRoot string) (files []EmitFile, manifest map[string]string) {
-	manifest = map[string]string{}
-	if outRoot == "" {
-		outRoot = "."
-	}
-	for _, au := range assets {
-		if au.Kind == Raw {
-			manifest[au.Source] = "(inline)"
-			continue
-		}
-		dest := filepath.Join(outRoot, au.OutRel)
-		files = append(files, EmitFile{Path: dest, Data: string(au.Data)})
-		manifest[au.Source] = dest
-	}
-	return files, manifest
+	return au, nil
 }
 
 // ManifestPath returns the path for manifest.json beside bundle output.

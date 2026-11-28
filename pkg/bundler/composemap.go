@@ -6,7 +6,7 @@ import (
 	"github.com/startracex/build/pkg/sourcemap"
 )
 
-func (b *bundler) composeAppSourceMap(js, file string) *sourcemap.Map {
+func (b *emitter) composeAppSourceMap(js, file string) *sourcemap.Map {
 	var paths []string
 	for id := range b.units.Iterator() {
 		paths = append(paths, filepath.FromSlash(id))

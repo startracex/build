@@ -66,7 +66,7 @@ func (b *bundler) declarationText(path, src string) (string, error) {
 	return text, nil
 }
 
-func (b *bundler) appResult(entry, js, linked string, emitFmt Format) (*Result, error) {
+func (b *emitter) appResult(entry, js, linked string, emitFmt Format) (*Result, error) {
 	jsName := b.output.OutFile
 	if jsName == "" {
 		jsName = "bundle.js"

@@ -28,7 +28,7 @@ func parseTypeScript(src, path string) *ast.SourceFile {
 	}, src, kind)
 }
 
-func rewriteRelativeSpecifiers(src, fromAbs string, b *bundler, typescript bool) (string, error) {
+func rewriteRelativeSpecifiers(src, fromAbs string, b *emitter, typescript bool) (string, error) {
 	var file *ast.SourceFile
 	if typescript {
 		file = parseTypeScript(src, fromAbs)
@@ -116,7 +116,7 @@ func specifierNodes(stmt *ast.Node) []*ast.Node {
 }
 
 // rewriteDeclarationSpecifier keeps package specifiers and unemitted files: consumers resolve types from their own node_modules.
-func (b *bundler) rewriteDeclarationSpecifier(resolved string) bool {
+func (b *emitter) rewriteDeclarationSpecifier(resolved string) bool {
 	if isPackagePath(resolved) {
 		return false
 	}
@@ -128,7 +128,7 @@ func isPackagePath(abs string) bool {
 	return ok
 }
 
-func (b *bundler) outputSpecifier(fromAbs, toAbs string) string {
+func (b *emitter) outputSpecifier(fromAbs, toAbs string) string {
 	if len(b.outputPaths) == 0 {
 		return relativeOutputSpecifier(fromAbs, toAbs)
 	}

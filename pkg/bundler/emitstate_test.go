@@ -1,0 +1,114 @@
+package bundler
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/startracex/tsgo/pkg/tspath"
+	"github.com/startracex/tsgo/pkg/vfs/vfstest"
+)
+
+// One build can give the same asset two different names and public paths. Each bundle has to carry
+// its own output's URL, and each output has to write the file its bundle points at.
+func TestAssetsRenderPerOutput(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "icon.svg"), `<svg xmlns="http://www.w3.org/2000/svg"/>`)
+	writeFile(t, filepath.Join(dir, "index.ts"), `import icon from "./icon.svg?url";
+export const src = icon;
+`)
+	out := filepath.Join(dir, "out")
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{
+			{Format: FormatESM, OutFile: filepath.Join(out, "a.mjs"), PublicPath: "/cdn/", AssetFileNames: "static/[name]-[hash].[ext]"},
+			{Format: FormatESM, OutFile: filepath.Join(out, "b.mjs")},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := outputNamed(t, result.Files, "a.mjs")
+	second := outputNamed(t, result.Files, "b.mjs")
+	if !strings.Contains(first, `"/cdn/static/icon-`) {
+		t.Fatalf("first output did not use its own public path and name pattern:\n%s", first)
+	}
+	if !strings.Contains(second, `"./icon-`) || strings.Contains(second, "/cdn/") {
+		t.Fatalf("second output kept another output's URL:\n%s", second)
+	}
+	// A bundle that names a file the build never wrote is worse than either name, so each output
+	// writes the copy its own bundle points at.
+	var patternNamed, defaultNamed int
+	for _, f := range result.Files {
+		p := filepath.ToSlash(f.Path)
+		if !strings.HasSuffix(p, ".svg") {
+			continue
+		}
+		if strings.Contains(p, "/static/") {
+			patternNamed++
+		} else {
+			defaultNamed++
+		}
+	}
+	if patternNamed != 1 || defaultNamed != 1 {
+		t.Fatalf("asset files = %v", pathsOf(result.Files))
+	}
+}
+
+// Declarations belong to the output that asks for them, so an output without them must not gain a
+// .d.ts from another output's pass.
+func TestDeclarationsFollowEachOutput(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.ts"), "export const value: number = 1;\n")
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeLib,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{
+			{Format: FormatESM, OutDir: filepath.Join(dir, "typed"), Declaration: new(true)},
+			{Format: FormatESM, OutDir: filepath.Join(dir, "plain")},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var declared []string
+	for _, f := range result.Files {
+		if strings.HasSuffix(filepath.ToSlash(f.Path), ".d.ts") {
+			declared = append(declared, filepath.ToSlash(f.Path))
+		}
+	}
+	if len(declared) != 1 || !strings.Contains(declared[0], "/typed/") {
+		t.Fatalf("declarations = %v in %v", declared, pathsOf(result.Files))
+	}
+}
+
+// An asset unit carries no output setting, so two outputs share one read of it.
+func TestAssetLoadsOnceAcrossOutputs(t *testing.T) {
+	root := virtualRoot("asset-once")
+	icon := root + "/src/icon.svg"
+	fsys := vfstest.FromMap(map[string]string{
+		icon: `<svg/>`,
+		root + "/src/index.ts": `import icon from "./icon.svg?url";
+export const src = icon;
+`,
+	}, tspath.CaseSensitive)
+	counted := &countingFS{FS: fsys, prefix: icon}
+	_, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{root + "/src/index.ts"},
+		Outputs: []OutputOptions{
+			{Format: FormatESM, OutFile: root + "/a.mjs", PublicPath: "/a/"},
+			{Format: FormatESM, OutFile: root + "/b.mjs", PublicPath: "/b/"},
+		},
+		FS:  counted,
+		CWD: root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counted.cacheReads != 1 {
+		t.Fatalf("asset read %d times, want 1", counted.cacheReads)
+	}
+}

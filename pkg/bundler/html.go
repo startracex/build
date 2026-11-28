@@ -343,7 +343,7 @@ func externalReference(ref string) bool {
 
 // emitPages renders every page into the file set, once the modules its tags load have an output path.
 // Pages join result.Files here so GenerateBundle sees them and the manifest lists them.
-func (b *bundler) emitPages(result *Result) error {
+func (b *emitter) emitPages(result *Result) error {
 	if len(b.pages) == 0 {
 		return nil
 	}
@@ -377,7 +377,7 @@ func (b *bundler) emitPages(result *Result) error {
 
 // pageWriter emits the files a page references and remembers what is already in the output.
 type pageWriter struct {
-	b       *bundler
+	b       *emitter
 	result  *Result
 	emitted map[string]bool
 	outRoot string
@@ -495,11 +495,11 @@ func (w *pageWriter) asset(abs string, kind asset.Kind) (string, error) {
 	if kind == asset.CSS {
 		return w.style(abs)
 	}
-	unit, _, err := asset.Load(w.b.fs, abs, kind, w.b.rootDir, w.b.output.PublicPath, w.b.output.AssetFileNames)
+	unit, err := w.load(abs, kind)
 	if err != nil {
 		return "", err
 	}
-	out := filepath.Join(w.outRoot, filepath.FromSlash(unit.OutRel))
+	out := filepath.Join(w.outRoot, filepath.FromSlash(unit.OutPath(w.b.output.AssetFileNames)))
 	if !w.emitted[out] {
 		w.result.Files = append(w.result.Files, Output{Path: out, Data: string(unit.Data)})
 		w.result.Manifest[filepath.ToSlash(unit.Source)] = out
@@ -508,10 +508,22 @@ func (w *pageWriter) asset(abs string, kind asset.Kind) (string, error) {
 	return out, nil
 }
 
+// load returns one asset through the graph, so a file both a module and a page reference is read
+// once and emitted under one name.
+func (w *pageWriter) load(abs string, kind asset.Kind) (*asset.Unit, error) {
+	if err := w.b.loadAsset(abs, kind); err != nil {
+		return nil, err
+	}
+	if unit := w.b.assetUnit(asset.ModuleKey(abs, kind)); unit != nil {
+		return unit, nil
+	}
+	return nil, fmt.Errorf("%s: asset was not loaded", abs)
+}
+
 // style writes a stylesheet the page links, rewriting its URLs for its own output location and
 // emitting the files those URLs name.
 func (w *pageWriter) style(abs string) (string, error) {
-	unit, _, err := asset.Load(w.b.fs, abs, asset.CSS, w.b.rootDir, w.b.output.PublicPath, w.b.output.AssetFileNames)
+	unit, err := w.load(abs, asset.CSS)
 	if err != nil {
 		return "", err
 	}
@@ -540,14 +552,15 @@ func (w *pageWriter) style(abs string) (string, error) {
 // urlResolver emits the file one stylesheet URL names and returns the URL to reach it from dir.
 func (w *pageWriter) urlResolver(dir string) styleResolver {
 	return func(abs, suffix string) (string, error) {
-		unit, _, err := asset.Load(w.b.fs, abs, asset.URL, w.b.rootDir, w.b.output.PublicPath, w.b.output.AssetFileNames)
+		unit, err := w.load(abs, asset.URL)
 		if err != nil {
 			return "", err
 		}
+		outRel := unit.OutPath(w.b.output.AssetFileNames)
 		if w.b.output.PublicPath != "" {
-			return asset.JoinPublicPath(w.b.output.PublicPath, unit.OutRel) + suffix, nil
+			return asset.JoinPublicPath(w.b.output.PublicPath, outRel) + suffix, nil
 		}
-		out := filepath.Join(w.outRoot, filepath.FromSlash(unit.OutRel))
+		out := filepath.Join(w.outRoot, filepath.FromSlash(outRel))
 		if !w.emitted[out] {
 			w.result.Files = append(w.result.Files, Output{Path: out, Data: string(unit.Data)})
 			w.result.Manifest[filepath.ToSlash(unit.Source)] = out

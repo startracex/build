@@ -19,12 +19,14 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/startracex/build/pkg/asset"
 	"github.com/startracex/build/pkg/cache"
 	"github.com/startracex/build/pkg/compileropts"
 	"github.com/startracex/build/pkg/filepath"
 	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/build/pkg/link"
 	"github.com/startracex/build/pkg/modpath"
 	"github.com/startracex/build/pkg/plugin"
 	"github.com/startracex/build/pkg/resolve"
@@ -196,49 +198,8 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 	if err != nil {
 		return nil, err
 	}
-	b.usedOutputPaths = map[string]bool{}
-	b.sources = map[string]string{}
-	if len(outputs) == 1 {
-		result, err := b.emitForFormat(outputs[0], roots)
-		if err != nil {
-			return nil, err
-		}
-		// Only single-file output emits entry CSS here; split builds do it in emitSplit. Entry CSS runs
-		// before the asset files so the URLs it rewrites are part of the emitted set.
-		if b.outMode == ModeApp && outputs[0].OutDir == "" {
-			for _, root := range roots {
-				if err := b.emitEntryCSS(result, outputs[0].OutFile, root); err != nil {
-					return nil, err
-				}
-			}
-		}
-		if err := b.emitAssetFiles(result); err != nil {
-			return nil, err
-		}
-		result.Sources = b.sources
-		// Pages join the file set before the hook runs, so a plugin can rewrite a page and the manifest lists it.
-		if err := b.emitPages(result); err != nil {
-			return nil, err
-		}
-		if outputs[0].Manifest {
-			result.Files = append(result.Files, manifestOutput(outputs[0], result.Manifest)...)
-		}
-		mangleTopLevel := map[string]struct{}{}
-		for _, f := range result.Files {
-			if outputs[0].Format != FormatIIFE {
-				mangleTopLevel[f.Path] = struct{}{}
-			}
-		}
-		if err := b.minifyFiles(result, mangleTopLevel); err != nil {
-			return nil, err
-		}
-		hookCtx := plugin.HookCtx{Context: ctx}
-		if err := applyGenerateBundle(opts.Plugins, hookCtx, result); err != nil {
-			return nil, err
-		}
-		return result.finishResult(write)
-	}
-	merged := &Result{Manifest: map[string]string{}, Sources: b.sources}
+	state := newEmitState()
+	merged := &Result{Manifest: map[string]string{}}
 	mangleTopLevel := map[string]struct{}{}
 	// Manifest files are written after the pages so a page is listed in them.
 	type manifestTarget struct {
@@ -248,56 +209,58 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 	}
 	var manifests []manifestTarget
 	for i, out := range outputs {
-		sub, err := b.emitForFormat(out, roots)
+		e := b.newEmitter(state, out)
+		sub, err := e.emit(roots)
 		if err != nil {
 			return nil, err
 		}
-		if b.outMode == ModeApp {
+		// Only single-file output emits entry CSS here; split builds do it in emitSplit. Entry CSS runs
+		// before the asset files so the URLs it rewrites are part of the emitted set.
+		if b.outMode == ModeApp && out.OutDir == "" {
 			for _, root := range roots {
-				jsOut := out.OutFile
-				if jsOut == "" && out.OutDir != "" {
-					jsOut = filepath.Join(out.OutDir, filepath.Base(modpath.JavascriptOutputAbs(root)))
-				}
-				if err := b.emitEntryCSS(sub, jsOut, root); err != nil {
+				if err := e.emitEntryCSS(sub, out.OutFile, root); err != nil {
 					return nil, err
 				}
 			}
 		}
+		// Assets carry this output's public path and name pattern, so each output writes its own copies.
+		if err := e.emitAssetFiles(sub); err != nil {
+			return nil, err
+		}
+		if out.Manifest {
+			manifests = append(manifests, manifestTarget{out: out, manifest: sub.Manifest, pages: i == 0})
+		}
+		e.merge()
 		for _, f := range sub.Files {
 			if out.Format != FormatIIFE {
 				mangleTopLevel[f.Path] = struct{}{}
 			}
 		}
 		merged.Files = append(merged.Files, sub.Files...)
-		if out.Manifest {
-			manifests = append(manifests, manifestTarget{out: out, manifest: sub.Manifest, pages: i == 0})
-		}
 		if merged.entry == "" {
 			merged.entry = sub.entry
 		}
 		maps.Copy(merged.Manifest, sub.Manifest)
 	}
-	prevOutput := b.output
-	b.output = outputs[0]
-	err = b.emitAssetFiles(merged)
-	if err == nil {
-		err = b.emitPages(merged)
-	}
-	b.output = prevOutput
-	if err != nil {
+	// Pages describe the whole build rather than one output, so they are rendered once.
+	base := b.newEmitter(state, outputs[0])
+	// Pages join the file set before the hook runs, so a plugin can rewrite a page and the manifest lists it.
+	if err := base.emitPages(merged); err != nil {
 		return nil, err
 	}
+	base.merge()
 	for _, target := range manifests {
 		if target.pages {
 			for _, page := range b.pages {
-				target.manifest[filepath.ToSlash(page.path)] = b.sources[filepath.ToSlash(page.path)]
+				target.manifest[filepath.ToSlash(page.path)] = base.sources[filepath.ToSlash(page.path)]
 			}
 		}
 		for _, file := range manifestOutput(target.out, target.manifest) {
-			file.Path = b.uniqueOutputPath(file.Path)
+			file.Path = base.uniqueOutputPath(file.Path)
 			merged.Files = append(merged.Files, file)
 		}
 	}
+	merged.Sources = state.mergedSources()
 	if err := b.minifyFiles(merged, mangleTopLevel); err != nil {
 		return nil, err
 	}
@@ -364,7 +327,6 @@ type unit struct {
 	file   *ast.SourceFile
 	code   string
 	dts    string
-	dtsMap *sourcemap.Map
 	jsMap  *sourcemap.Map
 	source string
 	asset  bool
@@ -373,54 +335,192 @@ type unit struct {
 	verbatim bool
 }
 
+// graphCache memoizes the resolved dependency graph. Both values are evaluated on first use and
+// never written again, so a stage that needs them reads the bundler without changing it.
+type graphCache struct {
+	deps       func() map[string][]string
+	asyncEdges func() map[string]map[string]bool
+}
+
+// bundler holds one loaded module graph. Every field is set before any output is emitted and left
+// alone afterwards, so several outputs can read it at once.
 type bundler struct {
-	// assets, units, and loading are written while modules load, which happens on several goroutines.
-	assets *concurrent.Map[string, *asset.Unit]
-	cache  *cache.TranspileCache
-	// chunkPaths maps module id -> relative chunk path for splitting.
-	chunkPaths map[string]string
-	// compilerOpts holds tsconfig options that affect emit and resolution.
-	compilerOpts *core.CompilerOptions
-	// linkedMaps are per-module source maps remapped through the last Link.
-	linkedMaps map[string]*sourcemap.Map
-	// loading names the modules a worker is currently loading, so a second request skips them.
-	loading *concurrent.Map[string, struct{}]
-	// outputPaths maps module id -> rendered output path so relative imports follow hashed names.
-	outputPaths map[string]string
-	// pages holds the parsed HTML entries, rendered once every module has an output path.
-	pages []*htmlPage
-	// entryCSS maps an output root to the stylesheet emitted for each app entry, so a page can link
-	// the CSS its scripts imported.
-	entryCSS map[string]map[string]string
-	res      *resolve.Resolver
-	// sources maps source paths to rendered output paths.
-	sources map[string]string
-	units   *concurrent.Map[string, *unit]
-	// usedOutputPaths deduplicates rendered names across outputs deterministically.
-	usedOutputPaths map[string]bool
-	// walk collects the module loads in flight; it is joined before any stage reads the graph.
-	walk *concurrent.ErrGroup
-	// deps and asyncEdges memoize the resolved graph, which chunking and CSS both ask for.
-	deps       map[string][]string
-	asyncEdges map[string]map[string]bool
-	ctx        context.Context
-	// concurrency caps the workers; one means every stage runs inline.
-	concurrency int
-	format      Format
-	// fs and cwd come from Options, defaulting to the OS file system and working directory.
-	fs      vfs.FS
-	mode    core.ResolutionMode
-	outMode Mode
-	cwd     string
-	// linkingChunk is the chunk path currently being linked (empty for entry).
-	linkingChunk string
-	rootDir      string
-	// transformKey fingerprints plugin transform settings once per build.
-	transformKey string
+	ctx          context.Context
 	opts         Options
-	output       OutputOptions
+	fs           vfs.FS
+	cwd          string
+	rootDir      string
+	outMode      Mode
+	mode         core.ResolutionMode
+	compilerOpts *core.CompilerOptions
 	// sourceMap keeps maps from transpile when any output needs them; each output still decides whether to emit them.
 	sourceMap bool
+	// concurrency caps the workers; one means every stage runs inline.
+	concurrency int
+	// loadFormat is the module format the graph is parsed for; each output links to its own format.
+	loadFormat Format
+	cache      *cache.TranspileCache
+	// transformKey fingerprints plugin transform settings once per build.
+	transformKey string
+	// pages holds the parsed HTML entries, rendered once every module has an output path.
+	pages []*htmlPage
+	res   *resolve.Resolver
+	// units and assets are written while the graph loads, which happens on several goroutines, and
+	// read-only once the walk is joined.
+	units  *concurrent.Map[string, *unit]
+	assets *concurrent.Map[string, *asset.Unit]
+	// loading names the modules a worker is currently loading, so a second request skips them.
+	loading *concurrent.Map[string, struct{}]
+	// assetLoads makes one read per asset: an asset has no dependencies, so a second caller waits for
+	// the first instead of skipping it, which keeps a page and a module from racing for one file.
+	assetLoads *concurrent.Map[string, *assetLoad]
+	// walk collects the module loads in flight; it is joined before any stage reads the graph.
+	walk *concurrent.ErrGroup
+	// graph and types are evaluated on first use and read-only afterwards.
+	graph graphCache
+	types func() declared
+}
+
+// assetLoad carries the one read of an asset, so every caller sees its result.
+type assetLoad struct {
+	once sync.Once
+	err  error
+}
+
+// declared is the types every module emits. The text depends on the sources and the compiler options
+// alone, so one evaluation serves every output; whether an output keeps the map is its own choice.
+type declared struct {
+	byID map[string]declaration
+	err  error
+}
+
+// emitState is what every output of a build contributes to: the emitted path of each source, the
+// stylesheet each entry emitted, and the rendered names already taken. Outputs publish into it, so a
+// later stage sees every file and no output depends on running before another.
+type emitState struct {
+	mu              sync.Mutex
+	sources         map[string]string
+	usedOutputPaths map[string]bool
+	entryCSS        map[string]map[string]string
+}
+
+func newEmitState() *emitState {
+	return &emitState{
+		sources:         map[string]string{},
+		usedOutputPaths: map[string]bool{},
+		entryCSS:        map[string]map[string]string{},
+	}
+}
+
+// snapshot copies the published state, so one output can read and extend it without holding the lock.
+func (s *emitState) snapshot() (map[string]string, map[string]map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entryCSS := make(map[string]map[string]string, len(s.entryCSS))
+	for root, css := range s.entryCSS {
+		entryCSS[root] = maps.Clone(css)
+	}
+	return maps.Clone(s.sources), entryCSS
+}
+
+// publish adds what one output emitted.
+func (s *emitState) publish(sources map[string]string, entryCSS map[string]map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.Copy(s.sources, sources)
+	for root, css := range entryCSS {
+		dst := s.entryCSS[root]
+		if dst == nil {
+			dst = map[string]string{}
+			s.entryCSS[root] = dst
+		}
+		maps.Copy(dst, css)
+	}
+}
+
+// mergedSources returns the emitted path of every source, which is what a finished build reports.
+func (s *emitState) mergedSources() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.sources)
+}
+
+// reserve claims a rendered output name for the whole build, appending a counter when an earlier
+// output already took it. Reserving on the shared state keeps two outputs from picking one name.
+func (s *emitState) reserve(path string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.usedOutputPaths[path] {
+		s.usedOutputPaths[path] = true
+		return path
+	}
+	ext := modpath.Ext(path)
+	stem := modpath.Stem(path)
+	for i := 2; ; i++ {
+		candidate := fmt.Sprintf("%s-%d%s", stem, i, ext)
+		if !s.usedOutputPaths[candidate] {
+			s.usedOutputPaths[candidate] = true
+			return candidate
+		}
+	}
+}
+
+// declaration is one module's emitted types. It is kept beside the unit rather than on it, so an
+// output that emits declarations never forces them on one that does not.
+type declaration struct {
+	text  string
+	tsMap *sourcemap.Map
+}
+
+// emitter is one output's view of a build. An emit method reads the bundler and writes only to this
+// struct or to the shared emitState, so outputs never change the graph or each other.
+type emitter struct {
+	*bundler
+	state  *emitState
+	output OutputOptions
+	// chunkPaths maps module id -> relative chunk path, which a chunk import resolves through.
+	chunkPaths map[string]string
+	// outputPaths maps module id -> rendered output path so relative imports follow hashed names.
+	outputPaths map[string]string
+	// linkedMaps are per-module source maps remapped through the last Link.
+	linkedMaps map[string]*sourcemap.Map
+	// mods is the link input, rendered once for this output and reused by every chunk it links.
+	mods map[string]link.Module
+	// declarations holds the emitted types of each module, filled once when this output wants them.
+	declarations map[string]declaration
+	// sources and entryCSS are this output's own contributions, published by merge.
+	sources  map[string]string
+	entryCSS map[string]map[string]string
+}
+
+// newEmitter gives one output private copies of everything it may change and a handle on the state
+// every output publishes into.
+func (b *bundler) newEmitter(state *emitState, out OutputOptions) *emitter {
+	sources, entryCSS := state.snapshot()
+	return &emitter{
+		bundler:      b,
+		state:        state,
+		output:       out,
+		chunkPaths:   map[string]string{},
+		outputPaths:  map[string]string{},
+		declarations: map[string]declaration{},
+		sources:      sources,
+		entryCSS:     entryCSS,
+	}
+}
+
+// merge publishes the files and rendered names this output contributed. Sources and stylesheets are
+// keyed by source path, so outputs publish in any order.
+func (e *emitter) merge() {
+	e.state.publish(e.sources, e.entryCSS)
+}
+
+// linkContext is what one Link call needs beyond the graph: the module format and the chunk its
+// imports resolve from. Passing them keeps the emitter free of link-time state, so several chunks
+// link without saving and restoring fields.
+type linkContext struct {
+	format Format
+	chunk  string
 }
 
 // claim marks a module as being loaded, returning false when a worker already owns it. Skipping an
@@ -544,7 +644,7 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 			return fmt.Errorf("%s: invalid JSON", path)
 		}
 		payload := strings.TrimSpace(src)
-		if b.outMode != ModeLib || b.format == FormatESM {
+		if b.outMode != ModeLib || b.loadFormat == FormatESM {
 			name := modpath.BaseStem(path)
 			if !jsedit.IsIdentifierName(name) {
 				name = "data"
@@ -584,7 +684,7 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 	}
 
 	moduleKind := core.ModuleKindESNext
-	if b.outMode == ModeLib && b.format == FormatCJS {
+	if b.outMode == ModeLib && b.loadFormat == FormatCJS {
 		moduleKind = core.ModuleKindCommonJS
 	}
 	sourceMapFlag := core.TSFalse
@@ -721,32 +821,53 @@ func (b *bundler) onAsset(abs string, q asset.Query) error {
 	return b.loadAsset(abs, kind)
 }
 
+// loadAsset reads one asset the graph references. The loaded unit holds no output setting, so a
+// reference found while loading and one found while emitting reach the same entry. An asset has no
+// dependencies, so a second caller waits for the first read rather than skipping it.
 func (b *bundler) loadAsset(abs string, kind asset.Kind) error {
 	id := asset.ModuleKey(abs, kind)
 	if _, ok := b.assets.Get(id); ok {
 		return nil
 	}
-	// Asset loading runs on whichever worker reaches the reference first, so the claim makes the
-	// check-then-act above safe and keeps one file from being read twice.
-	if !b.claim(id) {
-		return nil
-	}
-	defer b.loading.Delete(id)
-	if _, ok := b.assets.Get(id); ok {
-		return nil
-	}
-	au, js, err := asset.Load(b.fs, abs, kind, b.rootDir, b.output.PublicPath, b.output.AssetFileNames)
+	load := b.assetLoads.Take(id, func(old *assetLoad, ok bool) (*assetLoad, bool) {
+		if ok {
+			return old, false
+		}
+		return &assetLoad{}, false
+	})
+	load.once.Do(func() { load.err = b.readAsset(id, abs, kind) })
+	return load.err
+}
+
+// readAsset performs the one read of an asset and registers it with the graph.
+func (b *bundler) readAsset(id, abs string, kind asset.Kind) error {
+	au, err := asset.Load(b.fs, abs, kind, b.rootDir)
 	if err != nil {
 		return err
 	}
 	b.assets.Set(id, au)
-	b.units.Set(id, &unit{code: js, source: string(au.Data), asset: true, json: false})
+	// The module text names a public path and an emitted file, which belong to an output rather than
+	// to the asset; emit renders it per output and only falls back to this default.
+	b.units.Set(id, &unit{code: au.JSModule("", ""), source: string(au.Data), asset: true})
 	return nil
+}
+
+// assetModule returns the synthetic module an asset import resolves to under this output. A ?url
+// import names the public path and the emitted file, so the text is rendered per output.
+func (e *emitter) assetModule(id string, u *unit) string {
+	if !u.asset {
+		return u.code
+	}
+	au, ok := e.assets.Get(id)
+	if !ok || au.Kind != asset.URL {
+		return u.code
+	}
+	return au.JSModule(e.output.PublicPath, e.output.AssetFileNames)
 }
 
 // emitAssetFiles writes the assets the graph loaded. A stylesheet is rewritten first, since the URLs
 // inside it name more assets, and only then is everything written.
-func (b *bundler) emitAssetFiles(result *Result) error {
+func (b *emitter) emitAssetFiles(result *Result) error {
 	if result.Manifest == nil {
 		result.Manifest = map[string]string{}
 	}
@@ -771,7 +892,7 @@ func (b *bundler) emitAssetFiles(result *Result) error {
 			result.Manifest[au.Source] = "(inline)"
 			continue
 		}
-		dest := filepath.Join(outRoot, filepath.FromSlash(au.OutRel))
+		dest := filepath.Join(outRoot, filepath.FromSlash(au.OutPath(b.output.AssetFileNames)))
 		result.Files = append(result.Files, Output{Path: dest, Data: string(au.Data)})
 		result.Manifest[au.Source] = dest
 	}
@@ -779,7 +900,7 @@ func (b *bundler) emitAssetFiles(result *Result) error {
 }
 
 // outputRoot returns the directory outputs are written under.
-func (b *bundler) outputRoot() string {
+func (b *emitter) outputRoot() string {
 	if b.output.OutDir != "" {
 		return b.output.OutDir
 	}
@@ -1047,7 +1168,7 @@ func applyGenerateBundle(plugins []plugin.Plugin, ctx plugin.HookCtx, result *Re
 	return nil
 }
 
-func unitPaths(b *bundler, entry string) []string {
+func (b *bundler) unitPaths(entry string) []string {
 	paths := []string{entry}
 	for id := range b.units.Iterator() {
 		paths = append(paths, filepath.FromSlash(id))

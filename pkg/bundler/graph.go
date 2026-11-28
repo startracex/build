@@ -11,6 +11,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/startracex/build/pkg/asset"
 	"github.com/startracex/build/pkg/cache"
@@ -149,8 +150,7 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 	b := &bundler{
 		ctx:          ctx,
 		opts:         opts,
-		output:       outputs[0],
-		format:       loadFormat,
+		loadFormat:   loadFormat,
 		outMode:      outMode,
 		mode:         resolution,
 		fs:           opts.FS,
@@ -160,12 +160,20 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 		loading:      concurrent.NewMap[string, struct{}](0),
 		units:        concurrent.NewMap[string, *unit](0),
 		assets:       concurrent.NewMap[string, *asset.Unit](0),
+		assetLoads:   concurrent.NewMap[string, *assetLoad](0),
 		sourceMap:    anySourceMap(outputs, compilerOpts),
 		compilerOpts: compilerOpts,
 		cache:        transpileCache,
 		pages:        entries.pages,
-		entryCSS:     map[string]map[string]string{},
 	}
+	// Both graph views and the declaration emit are derived from the loaded units alone, so they are
+	// evaluated on first use and read-only afterwards; an emit stage can ask for them without writing
+	// to the bundler.
+	b.graph = graphCache{
+		deps:       sync.OnceValue(b.collectStaticDeps),
+		asyncEdges: sync.OnceValue(b.collectAsyncEdges),
+	}
+	b.types = sync.OnceValue(b.collectDeclarations)
 	b.walk = newWorkGroup(workers)
 	if b.walk != nil {
 		b.walk.Context = ctx
@@ -239,17 +247,19 @@ func (b *bundler) rewriteDefines() error {
 		if err != nil {
 			return err
 		}
-		unit.code = rewritten
+		next := *unit
+		next.code = rewritten
 		if len(stages) > 0 {
-			if unit.verbatim && unit.jsMap.IsZero() {
+			if next.verbatim && next.jsMap.IsZero() {
 				// A verbatim module maps line to line, so stages move it with the rewritten text.
-				unit.jsMap = sourcemap.IdentitySourceMap("", "", unit.source, "", "")
+				next.jsMap = sourcemap.IdentitySourceMap("", "", next.source, "", "")
 			}
 			// Each define/drop stage shifts the map until it describes the emitted module again.
-			unit.jsMap = remapStages(unit.jsMap, stages)
-			unit.file = nil
+			next.jsMap = remapStages(next.jsMap, stages)
+			next.file = nil
 		}
-		b.units.Set(id, unit)
+		// The loaded unit is replaced rather than edited, so a reader never sees a half-rewritten module.
+		b.units.Set(id, &next)
 		return nil
 	})
 }
@@ -303,38 +313,18 @@ func validateDepsDir(depsDir string) error {
 	return nil
 }
 
-func (b *bundler) emitForFormat(out OutputOptions, roots []string) (*Result, error) {
-	prevOutput := b.output
-	prevFormat := b.format
-	b.output = out
-	b.format = out.Format
-	defer func() {
-		b.output = prevOutput
-		b.format = prevFormat
-	}()
-
-	entry := roots[0]
-
+// emit produces one output. Every stage works through the emitter, which owns the mutable state, so
+// the bundler itself is read-only while outputs are produced.
+func (e *emitter) emit(roots []string) (*Result, error) {
 	var result *Result
 	var err error
-	if b.outMode == ModeLib {
-		result, err = b.emitLibrary(entry)
-	} else if b.output.OutDir != "" {
-		result, err = b.emitSplit(roots)
-	} else {
-		linkFmt := b.format
-		if linkFmt == FormatIIFE || linkFmt == FormatUMD {
-			b.format = FormatCJS
-		}
-		var js string
-		js, err = b.linkModules(modpath.ModuleID(entry), nil)
-		if err != nil {
-			return nil, err
-		}
-		b.format = linkFmt
-		linked := js
-		js = wrap.WrapFormat(js, string(linkFmt), out.Name)
-		result, err = b.appResult(entry, js, linked, linkFmt)
+	switch {
+	case e.outMode == ModeLib:
+		result, err = e.emitLibrary(roots[0])
+	case e.output.OutDir != "":
+		result, err = e.emitSplit(roots)
+	default:
+		result, err = e.emitBundle(roots[0])
 	}
 	if err != nil {
 		return nil, err
@@ -343,4 +333,21 @@ func (b *bundler) emitForFormat(out OutputOptions, roots []string) (*Result, err
 		result.Manifest = map[string]string{}
 	}
 	return result, nil
+}
+
+// emitBundle links one entry into a single file and wraps it in the requested format. IIFE and UMD
+// link as CommonJS first, since their wrapper supplies the module scope.
+func (e *emitter) emitBundle(entry string) (*Result, error) {
+	emitFmt := e.output.Format
+	linkFmt := emitFmt
+	if linkFmt == FormatIIFE || linkFmt == FormatUMD {
+		linkFmt = FormatCJS
+	}
+	js, err := e.linkModules(linkContext{format: linkFmt}, modpath.ModuleID(entry), nil)
+	if err != nil {
+		return nil, err
+	}
+	linked := js
+	js = wrap.WrapFormat(js, string(emitFmt), e.output.Name)
+	return e.appResult(entry, js, linked, emitFmt)
 }
