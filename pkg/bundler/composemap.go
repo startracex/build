@@ -8,7 +8,7 @@ import (
 
 func (b *bundler) composeAppSourceMap(js, file string) *sourcemap.Map {
 	var paths []string
-	for id := range b.units {
+	for id := range b.units.Map() {
 		paths = append(paths, filepath.FromSlash(id))
 	}
 	root := modpath.DisplayRoot(b.cwd, paths)
@@ -16,7 +16,7 @@ func (b *bundler) composeAppSourceMap(js, file string) *sourcemap.Map {
 		root = b.rootDir
 	}
 	var mods []sourcemap.ModuleMap
-	for id, unit := range b.units {
+	for id, unit := range b.units.Map() {
 		if unit.asset {
 			continue
 		}

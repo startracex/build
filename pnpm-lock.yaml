@@ -1,0 +1,37 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    devDependencies:
+      '@startracex/dev-config':
+        specifier: ^0.7.0
+        version: 0.7.0
+      '@types/node':
+        specifier: ^26.6.6
+        version: 26.6.10
+
+packages:
+
+  '@startracex/dev-config@0.7.0':
+    resolution: {integrity: sha512-GcuxYJ/I3BNv1pQL2FkyRgyaLNVL5MnEFX5qDbV7eboUnuxPMynlrIk+geE5ZWTxhzepZS1JHNBbGV7+ePc8kw==}
+
+  '@types/node@26.6.10':
+    resolution: {integrity: sha512-WJuPHoGB8WNQuTksNF7SOQpnH02PXeDYz4iueWbBT6/hTWnShY5F3T/hoJA3fY9+uYReDZ7pyTKKx83jQa7aGg==}
+
+  undici-types@8.9.0:
+    resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
+
+snapshots:
+
+  '@startracex/dev-config@0.7.0': {}
+
+  '@types/node@26.6.10':
+    dependencies:
+      undici-types: 8.9.0
+
+  undici-types@8.9.0: {}

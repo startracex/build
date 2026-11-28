@@ -23,6 +23,7 @@ import (
 	"github.com/startracex/build/pkg/wrap"
 	"github.com/startracex/tsgo/pkg/core"
 	"github.com/startracex/tsgo/pkg/vfs"
+	"github.com/startracex/wangpkg/pkg/concurrent"
 )
 
 func preferredLoadFormat(outputs []OutputOptions) Format {
@@ -144,6 +145,7 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 	}
 	transpileCache := newTranspileCache(opts.FS, cwd, opts.CacheDir)
 	compilerOpts := opts.compilerOptions()
+	workers := resolveConcurrency(opts.Concurrency)
 	b := &bundler{
 		ctx:          ctx,
 		opts:         opts,
@@ -154,14 +156,19 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 		fs:           opts.FS,
 		cwd:          cwd,
 		rootDir:      rootDir,
-		loading:      map[string]bool{},
-		units:        map[string]*unit{},
-		assets:       map[string]*asset.Unit{},
+		concurrency:  workers,
+		loading:      concurrent.NewMap[string, struct{}](0),
+		units:        concurrent.NewMap[string, *unit](0),
+		assets:       concurrent.NewMap[string, *asset.Unit](0),
 		sourceMap:    anySourceMap(outputs, compilerOpts),
 		compilerOpts: compilerOpts,
 		cache:        transpileCache,
 		pages:        entries.pages,
 		entryCSS:     map[string]map[string]string{},
+	}
+	b.walk = newWorkGroup(workers)
+	if b.walk != nil {
+		b.walk.Context = ctx
 	}
 	if b.cache != nil {
 		// Transform settings are fixed per build, so fingerprint them once.
@@ -197,14 +204,41 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 			return nil, nil, err
 		}
 	}
+	// Join the walk before anything reads the graph: every module and its dependencies are registered
+	// by the time this returns, and b.walk is spent afterwards.
+	if b.walk != nil {
+		err := b.walk.Wait()
+		b.walk = nil
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	// Plugin transforms ran during load, so only the define/drop rewrite remains.
-	for id, unit := range b.units {
+	if err := b.rewriteDefines(); err != nil {
+		return nil, nil, err
+	}
+	return b, roots, nil
+}
+
+// rewriteDefines applies the define/drop rewrite, which parses and folds each module on its own, so
+// modules are rewritten on bounded workers. Ids are sorted first, so a sequential build fails in a
+// fixed order and a concurrent one does not depend on map iteration.
+func (b *bundler) rewriteDefines() error {
+	loaded := b.units.Map()
+	ids := make([]string, 0, len(loaded))
+	for id, unit := range loaded {
 		if unit.asset {
 			continue
 		}
-		rewritten, stages, err := define.ApplyDefineDrop(unit.code, opts.Define, opts.Drop)
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return parallel(b.concurrency, len(ids), func(i int) error {
+		id := ids[i]
+		unit := loaded[id]
+		rewritten, stages, err := define.ApplyDefineDrop(unit.code, b.opts.Define, b.opts.Drop)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		unit.code = rewritten
 		if len(stages) > 0 {
@@ -216,9 +250,9 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 			unit.jsMap = remapStages(unit.jsMap, stages)
 			unit.file = nil
 		}
-		b.units[id] = unit
-	}
-	return b, roots, nil
+		b.units.Set(id, unit)
+		return nil
+	})
 }
 
 // remapStages applies the define/drop edit stages to a module source map.

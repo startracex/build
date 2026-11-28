@@ -38,6 +38,7 @@ import (
 	"github.com/startracex/tsgo/pkg/transpile"
 	"github.com/startracex/tsgo/pkg/tspath"
 	"github.com/startracex/tsgo/pkg/vfs"
+	"github.com/startracex/wangpkg/pkg/concurrent"
 )
 
 // Mode selects how output files are laid out.
@@ -89,10 +90,12 @@ type Options struct {
 	// Define replaces free identifiers / process.env.* at emit time.
 	Define map[string]string
 	// Resolve supplies the resolved file for a specifier; return ok=false to keep the built-in resolver.
+	// Modules load on several workers, so it is called concurrently and must be safe for that.
 	Resolve func(importer, specifier string) (resolved string, ok bool, err error)
 	// BaseURL stands in for the removed tsconfig "baseUrl" option so old configs still resolve bare specifiers.
 	BaseURL resolve.BaseURLFallback
 	// FS reads sources, assets, and resolver probes; nil uses the OS file system, virtual builds supply their own.
+	// It is read from several workers at once, so a supplied file system must be safe for concurrent use.
 	FS vfs.FS
 	// Mode selects app or lib layout. It is required for a plain source entry, and defaults to app when an entry is an HTML page.
 	Mode Mode
@@ -118,6 +121,9 @@ type Options struct {
 	Plugins []plugin.Plugin
 	// BundleNodeModules keeps bare package imports inside library-mode output.
 	BundleNodeModules bool
+	// Concurrency caps the workers used for loading modules, rewriting them, and minifying output.
+	// Zero means one worker per CPU; a negative value or 1 runs every stage inline, in a fixed order.
+	Concurrency int
 }
 
 // Bundle returns the entry JavaScript; use Build to get declarations and source maps too.
@@ -366,7 +372,8 @@ type unit struct {
 }
 
 type bundler struct {
-	assets map[string]*asset.Unit
+	// assets, units, and loading are written while modules load, which happens on several goroutines.
+	assets *concurrent.Map[string, *asset.Unit]
 	cache  *cache.TranspileCache
 	// chunkPaths maps module id -> relative chunk path for splitting.
 	chunkPaths map[string]string
@@ -374,7 +381,8 @@ type bundler struct {
 	compilerOpts *core.CompilerOptions
 	// linkedMaps are per-module source maps remapped through the last Link.
 	linkedMaps map[string]*sourcemap.Map
-	loading    map[string]bool
+	// loading names the modules a worker is currently loading, so a second request skips them.
+	loading *concurrent.Map[string, struct{}]
 	// outputPaths maps module id -> rendered output path so relative imports follow hashed names.
 	outputPaths map[string]string
 	// pages holds the parsed HTML entries, rendered once every module has an output path.
@@ -385,11 +393,18 @@ type bundler struct {
 	res      *resolve.Resolver
 	// sources maps source paths to rendered output paths.
 	sources map[string]string
-	units   map[string]*unit
+	units   *concurrent.Map[string, *unit]
 	// usedOutputPaths deduplicates rendered names across outputs deterministically.
 	usedOutputPaths map[string]bool
-	ctx             context.Context
-	format          Format
+	// walk collects the module loads in flight; it is joined before any stage reads the graph.
+	walk *concurrent.ErrGroup
+	// deps and asyncEdges memoize the resolved graph, which chunking and CSS both ask for.
+	deps       map[string][]string
+	asyncEdges map[string]map[string]bool
+	ctx        context.Context
+	// concurrency caps the workers; one means every stage runs inline.
+	concurrency int
+	format      Format
 	// fs and cwd come from Options, defaulting to the OS file system and working directory.
 	fs      vfs.FS
 	mode    core.ResolutionMode
@@ -406,14 +421,45 @@ type bundler struct {
 	sourceMap bool
 }
 
+// claim marks a module as being loaded, returning false when a worker already owns it. Skipping an
+// owned module is also what keeps an import cycle legal: the owner loads it either way, and the
+// caller must never wait, since two cycles could then wait on each other forever.
+func (b *bundler) claim(id string) bool {
+	claimed := false
+	b.loading.Take(id, func(_ struct{}, exists bool) (struct{}, bool) {
+		claimed = !exists
+		return struct{}{}, false
+	})
+	return claimed
+}
+
+// load schedules one module and, once it is parsed, the modules it imports. A sequential build
+// recurses inline so failures surface in a stable order; otherwise the work joins b.walk, which the
+// caller joins before any stage reads the graph.
 func (b *bundler) load(path string) error {
 	id := modpath.ModuleID(path)
-	if b.loading[id] {
+	if !b.claim(id) {
 		return nil
 	}
-	if _, done := b.units[id]; done {
+	// A module another worker already finished needs no second pass, which also keeps a plugin's
+	// load hook from running twice for one file.
+	if b.units.Has(id) {
+		b.loading.Delete(id)
 		return nil
 	}
+	if b.walk == nil {
+		defer b.loading.Delete(id)
+		return b.loadModule(id, path)
+	}
+	b.walk.Go(func() error {
+		defer b.loading.Delete(id)
+		return b.loadModule(id, path)
+	})
+	return nil
+}
+
+// loadModule reads and processes one module already claimed by this worker.
+func (b *bundler) loadModule(id, path string) error {
 	// Virtual asset ids (path?raw / path?url) are registered in onAsset.
 	if strings.Contains(path, "?") {
 		return fmt.Errorf("missing asset module %s", path)
@@ -423,17 +469,18 @@ func (b *bundler) load(path string) error {
 		return err
 	}
 	path = abs
-	id = modpath.ModuleID(path)
-	if b.loading[id] {
-		return nil
-	}
-	if _, done := b.units[id]; done {
-		return nil
-	}
-	b.loading[id] = true
-	if b.units[id] != nil && b.units[id].asset {
-		delete(b.loading, id)
-		return nil
+	if absID := modpath.ModuleID(path); absID != id {
+		// The claim was made on the relative id; take the absolute one instead, so two spellings of
+		// the same file cannot both load.
+		b.loading.Delete(id)
+		id = absID
+		if !b.claim(id) {
+			return nil
+		}
+		if b.units.Has(id) {
+			b.loading.Delete(id)
+			return nil
+		}
 	}
 
 	hookCtx := plugin.HookCtx{Context: b.ctx}
@@ -465,14 +512,22 @@ func (b *bundler) load(path string) error {
 // <script type="module"> extracted from a page. Its path only has to look like the file it stands for.
 func (b *bundler) loadVirtual(path, text string) error {
 	id := modpath.ModuleID(path)
-	if b.loading[id] {
+	if !b.claim(id) {
 		return nil
 	}
-	if _, done := b.units[id]; done {
+	if b.units.Has(id) {
+		b.loading.Delete(id)
 		return nil
 	}
-	b.loading[id] = true
-	return b.processModule(id, path, text, text, false)
+	if b.walk == nil {
+		defer b.loading.Delete(id)
+		return b.processModule(id, path, text, text, false)
+	}
+	b.walk.Go(func() error {
+		defer b.loading.Delete(id)
+		return b.processModule(id, path, text, text, false)
+	})
+	return nil
 }
 
 // processModule parses, transpiles, transforms, and registers one module, then loads what it imports.
@@ -493,10 +548,10 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 				name = "data"
 			}
 			text := "const " + name + " = " + payload + ";\nexport default " + name + ";\n"
-			b.units[id] = &unit{code: text, source: sourceText, json: true, dts: "declare const " + name + ": any;\nexport default " + name + ";\n"}
+			b.units.Set(id, &unit{code: text, source: sourceText, json: true, dts: "declare const " + name + ": any;\nexport default " + name + ";\n"})
 			return nil
 		}
-		b.units[id] = &unit{code: "module.exports = " + payload + ";\n", source: sourceText, json: true}
+		b.units.Set(id, &unit{code: "module.exports = " + payload + ";\n", source: sourceText, json: true})
 		return nil
 	}
 
@@ -610,9 +665,11 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 		return err
 	}
 	deps = append(deps, extra...)
-	b.units[id] = &unit{code: js, source: sourceText, jsMap: jsMap, file: file, verbatim: verbatim}
+	b.units.Set(id, &unit{code: js, source: sourceText, jsMap: jsMap, file: file, verbatim: verbatim})
 
-	seen := map[string]bool{}
+	// A concurrent build hands each dependency to the walk group, so a wide graph loads in parallel;
+	// a sequential one recurses here, which also makes a cycle end when the claim is already held.
+	seen := make(map[string]bool, len(deps))
 	for _, dep := range deps {
 		if seen[dep] {
 			continue
@@ -664,15 +721,24 @@ func (b *bundler) onAsset(abs string, q asset.Query) error {
 
 func (b *bundler) loadAsset(abs string, kind asset.Kind) error {
 	id := asset.ModuleKey(abs, kind)
-	if _, ok := b.assets[id]; ok {
+	if _, ok := b.assets.Get(id); ok {
+		return nil
+	}
+	// Asset loading runs on whichever worker reaches the reference first, so the claim makes the
+	// check-then-act above safe and keeps one file from being read twice.
+	if !b.claim(id) {
+		return nil
+	}
+	defer b.loading.Delete(id)
+	if _, ok := b.assets.Get(id); ok {
 		return nil
 	}
 	au, js, err := asset.Load(b.fs, abs, kind, b.rootDir, b.output.PublicPath, b.output.AssetFileNames)
 	if err != nil {
 		return err
 	}
-	b.assets[id] = au
-	b.units[id] = &unit{code: js, source: string(au.Data), asset: true, json: false}
+	b.assets.Set(id, au)
+	b.units.Set(id, &unit{code: js, source: string(au.Data), asset: true, json: false})
 	return nil
 }
 
@@ -685,7 +751,7 @@ func (b *bundler) emitAssetFiles(result *Result) error {
 	outRoot := b.outputRoot()
 	if b.outMode != ModeApp {
 		for _, id := range b.sortedAssetIDs() {
-			if au := b.assets[id]; au.Kind == asset.CSS {
+			if au := b.assetUnit(id); au.Kind == asset.CSS {
 				if _, err := b.emitStyleFile(result, au, outRoot, b.styleURL(outRoot)); err != nil {
 					return err
 				}
@@ -694,7 +760,7 @@ func (b *bundler) emitAssetFiles(result *Result) error {
 	}
 	// A second pass over a fresh key list, so the assets the stylesheets just registered are included.
 	for _, id := range b.sortedAssetIDs() {
-		au := b.assets[id]
+		au := b.assetUnit(id)
 		if au.Kind == asset.CSS {
 			// App mode concatenates the CSS into the entry stylesheet; the rest was written above.
 			continue
@@ -1001,7 +1067,7 @@ func applyGenerateBundle(plugins []plugin.Plugin, ctx plugin.HookCtx, result *Re
 
 func unitPaths(b *bundler, entry string) []string {
 	paths := []string{entry}
-	for id := range b.units {
+	for id := range b.units.Map() {
 		paths = append(paths, filepath.FromSlash(id))
 	}
 	return paths

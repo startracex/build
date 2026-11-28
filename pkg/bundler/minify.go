@@ -10,6 +10,19 @@ import (
 	"github.com/startracex/build/pkg/sourcemap"
 )
 
+// minifiedFile is what one worker produced for one emitted file. Nothing is written to the result
+// until every worker is done, so the reads a worker makes stay valid.
+type minifiedFile struct {
+	code string
+	// mapData replaces the .map file at mapAt when mapAt is not negative.
+	mapData string
+	mapAt   int
+	// apply reports whether code replaces the file's own text.
+	apply bool
+	// entry marks the file whose text Result.entry also holds.
+	entry bool
+}
+
 // minifyFiles shrinks every emitted JavaScript file and folds the shrink into its source map.
 // Top-level names are private to each emitted file, so they are renamed as well.
 func (b *bundler) minifyFiles(result *Result) error {
@@ -22,44 +35,61 @@ func (b *bundler) minifyFiles(result *Result) error {
 			maps[file.Path] = i
 		}
 	}
-	for i := range result.Files {
+	// Files are independent, so each one shrinks on its own worker; the results are applied in order
+	// afterwards, which keeps the entry text and the map files consistent.
+	out := make([]minifiedFile, len(result.Files))
+	err := parallel(b.concurrency, len(result.Files), func(i int) error {
 		file := &result.Files[i]
+		out[i].mapAt = -1
 		if modpath.LowerExt(file.Path) == ".css" {
 			shrunk, err := css.Minify(file.Data)
 			if err != nil {
 				return fmt.Errorf("minify %s: %w", file.Path, err)
 			}
-			file.Data = shrunk
-			continue
+			out[i].code, out[i].apply = shrunk, true
+			return nil
 		}
 		if !modpath.IsJavaScriptOutput(file.Path) {
-			continue
+			return nil
 		}
 		code, trailer := splitSourceMappingURL(file.Data)
 		res, err := minify.Minify(code, minify.Options{Compress: true, Mangle: true, MangleTopLevel: true})
 		if err != nil {
 			return fmt.Errorf("minify %s: %w", file.Path, err)
 		}
-		out := res.Code
+		next := res.Code
 		if trailer != "" {
-			out = strings.TrimRight(out, "\n") + "\n" + trailer
+			next = strings.TrimRight(next, "\n") + "\n" + trailer
 		}
 		// JavaScript() reports the entry text, which appResult kept as the same string.
-		if result.entry == file.Data {
-			result.entry = out
-		}
-		file.Data = out
+		out[i].entry = result.entry == file.Data
+		out[i].code, out[i].apply = next, true
 		index, ok := maps[file.Path+".map"]
 		if !ok || res.Map == nil {
-			continue
+			return nil
 		}
 		previous, err := sourcemap.ParseMap(result.Files[index].Data)
 		if err != nil || previous.IsZero() {
-			continue
+			return nil
 		}
 		// The minify map goes from the emitted text to the linked text; the existing
 		// map goes from there to the sources, so composing keeps one map for both.
-		result.Files[index].Data = sourcemap.Compose(previous, res.Map, "").JSON()
+		out[i].mapData, out[i].mapAt = sourcemap.Compose(previous, res.Map, "").JSON(), index
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for i := range out {
+		if out[i].apply {
+			if out[i].entry {
+				result.entry = out[i].code
+			}
+			result.Files[i].Data = out[i].code
+		}
+		if out[i].mapAt >= 0 {
+			result.Files[out[i].mapAt].Data = out[i].mapData
+		}
 	}
 	return nil
 }

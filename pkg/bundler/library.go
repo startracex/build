@@ -29,8 +29,8 @@ func (b *bundler) emitLibrary(entry string) (*Result, error) {
 		mapSourceRoot = b.compilerOpts.SourceRoot.AsString()
 		inlineSources = b.compilerOpts.InlineSources == core.TSTrue
 	}
-	ids := make([]string, 0, len(b.units))
-	for id := range b.units {
+	ids := make([]string, 0, b.units.Len())
+	for id := range b.units.Map() {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
@@ -41,9 +41,9 @@ func (b *bundler) emitLibrary(entry string) (*Result, error) {
 	}
 	templated := pattern != ""
 	hasHash := templated && output.HasHashPlaceholder(pattern)
-	b.outputPaths = make(map[string]string, len(b.units))
+	b.outputPaths = make(map[string]string, b.units.Len())
 	for _, id := range ids {
-		unit := b.units[id]
+		unit := b.unit(id)
 		abs := filepath.FromSlash(id)
 		jsRel := libraryOutputRel(root, abs, b.output.DepsDir)
 		outPath := jsRel
@@ -75,7 +75,7 @@ func (b *bundler) emitLibrary(entry string) (*Result, error) {
 	var files []Output
 	var entryJS string
 	for _, id := range ids {
-		unit := b.units[id]
+		unit := b.unit(id)
 		abs := filepath.FromSlash(id)
 		js, err := rewriteRelativeSpecifiers(unit.code, abs, b, false)
 		if err != nil {

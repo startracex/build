@@ -18,6 +18,8 @@ type File struct {
 }
 
 // Plugin groups optional build hooks. Nil function fields are skipped.
+// A build loads modules on several workers, so Resolve, Load, and Transform are called concurrently
+// and must be safe for concurrent use; GenerateBundle runs once, after every file is emitted.
 type Plugin struct {
 	GenerateBundle func(ctx HookCtx, files []File) ([]File, error)
 	Load           func(ctx HookCtx, id string) (code string, ok bool, err error)

@@ -122,7 +122,7 @@ func (b *bundler) cssForEntry(entryAbs, outPath string) (string, map[string]bool
 	parts := make([]string, 0, 4)
 	sources := map[string]bool{}
 	for _, id := range b.cssOrder(entryAbs) {
-		au := b.assets[id]
+		au := b.assetUnit(id)
 		if au == nil || au.Kind != asset.CSS {
 			continue
 		}
@@ -152,7 +152,7 @@ func (b *bundler) cssOrder(entryAbs string) []string {
 		for _, dep := range graph[id] {
 			walk(dep)
 		}
-		if au := b.assets[id]; au != nil && au.Kind == asset.CSS {
+		if au := b.assetUnit(id); au != nil && au.Kind == asset.CSS {
 			order = append(order, id)
 		}
 	}
@@ -225,7 +225,7 @@ func (b *bundler) styleURL(cssDir string) styleResolver {
 		if err := b.loadAsset(abs, asset.URL); err != nil {
 			return "", err
 		}
-		unit := b.assets[asset.ModuleKey(abs, asset.URL)]
+		unit := b.assetUnit(asset.ModuleKey(abs, asset.URL))
 		if unit == nil {
 			return "", fmt.Errorf("no asset for %s", abs)
 		}
@@ -315,8 +315,8 @@ func stripCharset(text string) string {
 
 // sortedAssetIDs lists loaded asset keys so output order stays deterministic.
 func (b *bundler) sortedAssetIDs() []string {
-	ids := make([]string, 0, len(b.assets))
-	for id := range b.assets {
+	ids := make([]string, 0, b.assets.Len())
+	for id := range b.assets.Map() {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)

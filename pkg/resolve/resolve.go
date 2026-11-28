@@ -5,7 +5,9 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"strings"
+	"sync"
 
 	"github.com/startracex/build/pkg/asset"
 	"github.com/startracex/build/pkg/filepath"
@@ -73,9 +75,11 @@ func (f BaseURLFallback) IsZero() bool {
 
 // Resolver resolves import specifiers using tsgo's bundler resolver.
 type Resolver struct {
-	fs        *realpathFS
-	res       *tsmodule.DefaultResolver
-	mode      core.ResolutionMode
+	fs   *realpathFS
+	res  *tsmodule.DefaultResolver
+	mode core.ResolutionMode
+	// externals is written by whichever worker resolves a specifier, so it is guarded.
+	mu        sync.Mutex
 	externals map[string]struct{}
 	cwd       string
 	cfg       Config
@@ -358,8 +362,10 @@ func (r *Resolver) preferModuleField(importer, spec string) (string, bool, error
 	return chosen, true, nil
 }
 
-// NoteExternal records a specifier as external.
+// NoteExternal records a specifier as external. Resolution runs on several workers, so the set is guarded.
 func (r *Resolver) NoteExternal(spec string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.externals == nil {
 		r.externals = map[string]struct{}{}
 	}
@@ -428,9 +434,13 @@ func matchPathPattern(pattern, spec string) bool {
 	return len(spec) >= len(prefix)+len(suffix)
 }
 
-// Externals returns specifiers marked external during resolution.
+// Externals returns a copy of the specifiers marked external during resolution.
 func (r *Resolver) Externals() map[string]struct{} {
-	return r.externals
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[string]struct{}, len(r.externals))
+	maps.Copy(out, r.externals)
+	return out
 }
 
 func applyAlias(alias map[string]string, spec string) (string, bool) {

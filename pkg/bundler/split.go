@@ -91,7 +91,7 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 
 	// Manual chunk assignments override automatic placement.
 	manualGroups := map[string][]string{}
-	for id := range b.units {
+	for id := range b.units.Map() {
 		if name := b.manualChunkName(id); name != "" {
 			rel := "chunks/" + name + ".js"
 			b.chunkPaths[id] = rel
@@ -331,36 +331,73 @@ func (b *bundler) linkChunk(entryID, chunkRel string, preserve []string) (string
 	return wrap.WrapFormat(js, string(FormatESM), ""), nil
 }
 
+// staticDeps maps each module to the modules it imports, resolving every specifier once per build.
+// Parsing and resolving are independent per module, so a concurrent build spreads them over workers;
+// the result is memoized because chunking and CSS both ask for it.
 func (b *bundler) staticDeps() map[string][]string {
-	out := map[string][]string{}
-	for id, unit := range b.units {
+	if b.deps != nil {
+		return b.deps
+	}
+	loaded := b.units.Map()
+	ids := make([]string, 0, len(loaded))
+	for id := range loaded {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make(map[string][]string, len(ids))
+	resolved := make([][]string, len(ids))
+	_ = parallel(b.concurrency, len(ids), func(i int) error {
+		id := ids[i]
+		unit := loaded[id]
 		file := unit.file
 		if file == nil {
 			file = jsedit.ParseEmittedJS(unit.code)
 		}
 		for _, spec := range specifiers(file) {
-			resolved, external, err := b.resolve(filepath.FromSlash(id), spec)
-			if err != nil || external || resolved == "" {
+			target, external, err := b.resolve(filepath.FromSlash(id), spec)
+			if err != nil || external || target == "" {
 				continue
 			}
-			dep := modpath.ModuleID(resolved)
-			if _, loaded := b.units[dep]; !loaded {
+			dep := modpath.ModuleID(target)
+			if !b.units.Has(dep) {
 				// A chunk must not point at a module that was never loaded, which has no entry module.
 				continue
 			}
-			out[id] = append(out[id], dep)
+			resolved[i] = append(resolved[i], dep)
+		}
+		return nil
+	})
+	for i, id := range ids {
+		if len(resolved[i]) > 0 {
+			out[id] = resolved[i]
 		}
 	}
+	b.deps = out
 	return out
 }
 
 // dynamicImportEdges lists import() targets; require() is synchronous and must not become a chunk root.
 func (b *bundler) dynamicImportEdges() map[string]map[string]bool {
-	edges := map[string]map[string]bool{}
-	for id, unit := range b.units {
-		file := jsedit.ParseEmittedJS(unit.code)
+	if b.asyncEdges != nil {
+		return b.asyncEdges
+	}
+	loaded := b.units.Map()
+	ids := make([]string, 0, len(loaded))
+	for id := range loaded {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	edges := make(map[string]map[string]bool, len(ids))
+	found := make([]map[string]bool, len(ids))
+	_ = parallel(b.concurrency, len(ids), func(i int) error {
+		id := ids[i]
+		unit := loaded[id]
+		file := unit.file
+		if file == nil {
+			file = jsedit.ParseEmittedJS(unit.code)
+		}
 		if file.Statements == nil {
-			continue
+			return nil
 		}
 		ast.ForEachDynamicImportOrRequireCall(file, true, false, func(node *ast.Node, argument *ast.Expression) bool {
 			if argument == nil || !isImportCall(node) {
@@ -370,21 +407,28 @@ func (b *bundler) dynamicImportEdges() map[string]map[string]bool {
 			if spec == "" {
 				return false
 			}
-			resolved, external, err := b.resolve(filepath.FromSlash(id), spec)
-			if err != nil || external || resolved == "" {
+			target, external, err := b.resolve(filepath.FromSlash(id), spec)
+			if err != nil || external || target == "" {
 				return false
 			}
-			target := modpath.ModuleID(resolved)
-			if _, loaded := b.units[target]; !loaded {
+			dep := modpath.ModuleID(target)
+			if !b.units.Has(dep) {
 				return false
 			}
-			if edges[id] == nil {
-				edges[id] = map[string]bool{}
+			if found[i] == nil {
+				found[i] = map[string]bool{}
 			}
-			edges[id][target] = true
+			found[i][dep] = true
 			return false
 		})
+		return nil
+	})
+	for i, id := range ids {
+		if len(found[i]) > 0 {
+			edges[id] = found[i]
+		}
 	}
+	b.asyncEdges = edges
 	return edges
 }
 

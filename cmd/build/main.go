@@ -59,6 +59,7 @@ func run(args []string, stderr, stdout io.Writer) error {
 			&cli.BoolFlag{Name: "bundle", Aliases: []string{"bundle-node-modules"}, Usage: "bundle bare package imports in library output"},
 			&cli.StringFlag{Name: "deps-dir", Usage: "directory for bundled packages in library output (default node_modules)"},
 			&cli.StringFlag{Name: "cache-dir", Usage: "directory for transpile cache"},
+			&cli.IntFlag{Name: "concurrency", Aliases: []string{"j"}, Usage: "workers for loading, rewriting, and minifying; 0 uses one per CPU, 1 runs every stage inline", Value: 0},
 			&cli.BoolFlag{Name: "manifest", Usage: "write manifest.json of emitted assets"},
 			&cli.StringFlag{Name: "public-path", Usage: "URL prefix for emitted assets"},
 		},
@@ -187,6 +188,7 @@ func action(c *cli.Context) error {
 		Drop:              c.StringSlice("drop"),
 		Minify:            c.Bool("minify"),
 		CacheDir:          c.String("cache-dir"),
+		Concurrency:       c.Int("concurrency"),
 		RootDir:           c.String("root-dir"),
 
 		Entries: entries}

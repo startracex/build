@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/startracex/build/pkg/compileropts"
 	"github.com/startracex/build/pkg/filepath"
@@ -118,6 +119,9 @@ func EmitProgram(ctx context.Context, absPaths []string, opts Options) (map[stri
 	}
 
 	out := map[string]Emit{}
+	// Emit runs its WriteFile callback on several goroutines unless SingleThread is set, so the map is
+	// guarded rather than depending on the option.
+	var mu sync.Mutex
 	result := program.Emit(ctx, compiler.EmitOptions{
 		EmitOnly:  compiler.EmitOnlyDts,
 		ForceEmit: true,
@@ -126,6 +130,8 @@ func EmitProgram(ctx context.Context, absPaths []string, opts Options) (map[stri
 				return nil
 			}
 			key := Key(data.SourceFile.FileName().AsString())
+			mu.Lock()
+			defer mu.Unlock()
 			slot := out[key]
 			if strings.HasSuffix(strings.ToLower(fileName.AsString()), ".map") {
 				slot.SourceMap = text

@@ -211,6 +211,7 @@ The compiler options that change the output are read from `tsconfig.json`. They 
 | `--map` | Write source maps (alias `--sourcemap`); with `--dts` also writes `.d.ts.map`. |
 | `--dts` | Write `.d.ts` for per-module output. |
 | `--cache-dir` | Cache transpile results (key includes plugins/define/drop). |
+| `--concurrency` | Workers for loading, rewriting, and minifying (alias `-j`). `0` uses one per CPU; `1` runs every stage inline, in a fixed order. |
 | `--manifest` | Write `manifest.json` for emitted assets. |
 | `--public-path` | URL prefix for `?url` / file assets. |
 
@@ -256,6 +257,16 @@ App linking marks live bindings and drops unused pure declarations, including:
 - Shared-chunk exports via `PreserveExports`
 
 Dynamic CJS factories (`__commonJS`) keep the factory body; static CJS shape analysis still shakes unused named bindings. Library mode does not cross-file-shake unused exports.
+
+### Concurrency
+
+Modules load on a bounded set of workers: a module hands its dependencies to the pool as soon as it is parsed, so a wide import graph is transpiled in parallel. Two later stages reuse the pool — the define/drop rewrite, which parses every module again, and minification, which is per emitted file.
+
+`--concurrency N` sets the worker count. `0` (the default) uses one per CPU, and `1` turns parallelism off: every stage then runs inline in a fixed order, which is what you want when a plugin misbehaves or a build has to be stepped through.
+
+Each module is loaded once no matter how many modules import it, and a cycle ends at the module a worker already owns. `Resolve`, `Load`, and `Transform` hooks are called from several goroutines and must be safe for concurrent use; `GenerateBundle` still runs once, after the last file is emitted.
+
+The output does not depend on the worker count: parallelism changes the schedule, not the bytes.
 
 ### Plugins
 
