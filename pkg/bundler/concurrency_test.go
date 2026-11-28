@@ -215,7 +215,7 @@ func TestConcurrencyZeroUsesWorkers(t *testing.T) {
 // TestParallelReportsFirstErrorInOrder checks that a sequential build fails on the lowest index, so a
 // deterministic caller sees the same error every time.
 func TestParallelReportsFirstErrorInOrder(t *testing.T) {
-	err := parallel(1, 4, func(i int) error {
+	err := parallel(context.Background(), 1, 4, func(i int) error {
 		if i >= 2 {
 			return errOf("boom")
 		}
@@ -223,6 +223,64 @@ func TestParallelReportsFirstErrorInOrder(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// splitProject writes two entries that share a module and each reach a lazy one, which is the shape
+// that makes a split build emit a shared chunk plus two async chunks.
+func splitProject(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.ts"), `import { shared } from "./shared.js";
+export const a = shared + 1;
+export const loadLazyA = () => import("./lazy-a.js");
+`)
+	writeFile(t, filepath.Join(dir, "b.ts"), `import { shared } from "./shared.js";
+export const b = shared + 2;
+export const loadLazyB = () => import("./lazy-b.js");
+`)
+	writeFile(t, filepath.Join(dir, "shared.ts"), "export const shared = 10;\n")
+	writeFile(t, filepath.Join(dir, "lazy-a.ts"), "export const lazyA = 1;\n")
+	writeFile(t, filepath.Join(dir, "lazy-b.ts"), "export const lazyB = 2;\n")
+	return dir
+}
+
+// TestSplitConcurrencyMatchesSequential covers the parallel half of a split build: chunks and entries
+// link at once, and every file must still come out byte for byte the same as an inline build.
+func TestSplitConcurrencyMatchesSequential(t *testing.T) {
+	dir := splitProject(t)
+	build := func(workers int) *Result {
+		t.Helper()
+		result, err := Generate(context.Background(), Options{
+			Mode:        ModeApp,
+			Concurrency: workers,
+			Entries:     []string{filepath.Join(dir, "a.ts"), filepath.Join(dir, "b.ts")},
+			Outputs: []OutputOptions{{
+				OutDir:         filepath.Join(dir, "dist"),
+				EntryFileNames: "assets/[name]-[hash].js",
+				ChunkFileNames: "chunks/[name]-[hash].js",
+				SourceMap:      new(true),
+			}},
+		})
+		if err != nil {
+			t.Fatalf("workers=%d: %v", workers, err)
+		}
+		return result
+	}
+	sequential := build(1)
+	concurrent := build(8)
+	// The plan order decides the file order, so a worker that finishes first must not reorder them.
+	if len(concurrent.Files) != len(sequential.Files) {
+		t.Fatalf("files = %v, want %v", pathsOf(concurrent.Files), pathsOf(sequential.Files))
+	}
+	for i := range sequential.Files {
+		if concurrent.Files[i] != sequential.Files[i] {
+			t.Fatalf("file %d (%s) differs between sequential and concurrent builds", i, sequential.Files[i].Path)
+		}
+	}
+	if len(sequential.Files) < 5 {
+		t.Fatalf("split build emitted %d files, want a shared chunk and two async chunks: %v",
+			len(sequential.Files), pathsOf(sequential.Files))
 	}
 }
 

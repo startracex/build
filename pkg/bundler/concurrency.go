@@ -1,6 +1,7 @@
 package bundler
 
 import (
+	"context"
 	"runtime"
 	"sort"
 
@@ -28,29 +29,44 @@ func resolveConcurrency(n int) int {
 
 // newWorkGroup returns a group that runs at most workers tasks at once and reports the first error.
 // A nil result means the caller should run its loop inline instead.
-func newWorkGroup(workers int) *concurrent.ErrGroup {
+func newWorkGroup(ctx context.Context, workers int) *concurrent.ErrGroup {
 	if workers <= 1 {
 		return nil
 	}
-	return &concurrent.ErrGroup{Weighted: semaphore.NewWeighted(int64(workers))}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return &concurrent.ErrGroup{Context: ctx, Weighted: semaphore.NewWeighted(int64(workers))}
 }
 
 // parallel runs fn for every index below n, at most workers at a time, and returns the first error.
-// A sequential build runs the loop inline, so failures surface in index order rather than at random.
-func parallel(workers int, n int, fn func(i int) error) error {
+// A canceled context stops the work rather than finishing it. A sequential build runs the loop inline,
+// so failures surface in index order rather than at random.
+func parallel(ctx context.Context, workers int, n int, fn func(i int) error) error {
 	if workers <= 1 || n <= 1 {
 		for i := range n {
+			if err := ctxErr(ctx); err != nil {
+				return err
+			}
 			if err := fn(i); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	group := newWorkGroup(workers)
+	group := newWorkGroup(ctx, workers)
 	for i := range n {
 		group.Go(func() error { return fn(i) })
 	}
 	return group.Wait()
+}
+
+// ctxErr reports a canceled context, treating a nil one as never canceled.
+func ctxErr(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
 }
 
 // unit returns a loaded module, or nil when it is absent.

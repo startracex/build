@@ -38,8 +38,9 @@ func (e *emitter) linkInput() map[string]link.Module {
 }
 
 // linkModules emits one file from the graph. lc carries the format and the chunk path, so the caller
-// chooses them per call instead of the emitter holding them between calls.
-func (e *emitter) linkModules(lc linkContext, entryID string, preserve []string) (string, error) {
+// chooses them per call instead of the emitter holding them between calls. The per-module maps come
+// back with the text rather than landing on the emitter, so two chunks can be linked at once.
+func (e *emitter) linkModules(lc linkContext, entryID string, preserve []string) (string, map[string]*sourcemap.Map, error) {
 	res, err := link.Link(e.linkInput(), entryID, link.Options{
 		Format:          string(lc.format),
 		LinkingChunk:    lc.chunk,
@@ -52,18 +53,17 @@ func (e *emitter) linkModules(lc linkContext, entryID string, preserve []string)
 		FS:              e.fs,
 	})
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	linkedMaps := make(map[string]*sourcemap.Map, len(res.Maps))
 	for id, mapJSON := range res.Maps {
 		m, err := sourcemap.ParseMap(mapJSON)
 		if err != nil {
-			return "", fmt.Errorf("parse linked source map for %s: %w", id, err)
+			return "", nil, fmt.Errorf("parse linked source map for %s: %w", id, err)
 		}
 		if !m.IsZero() {
 			linkedMaps[id] = m
 		}
 	}
-	e.linkedMaps = linkedMaps
-	return res.Code, nil
+	return res.Code, linkedMaps, nil
 }

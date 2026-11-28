@@ -18,6 +18,8 @@ import (
 	"github.com/startracex/tsgo/pkg/tspath"
 	"github.com/startracex/tsgo/pkg/vfs"
 	"github.com/startracex/tsgo/pkg/vfs/osvfs"
+	"github.com/startracex/wangpkg/pkg/concurrent"
+	"github.com/startracex/wangpkg/pkg/pathutil"
 )
 
 // nodeBuiltins are Node's core modules, kept external so the bundle imports them instead of searching for a same-named package.
@@ -83,6 +85,50 @@ type Resolver struct {
 	externals map[string]struct{}
 	cwd       string
 	cfg       Config
+	// compiled memoizes the file-system lookup behind a specifier. Resolution runs on every worker and
+	// a split build asks again for each chunk, so the same lookup would otherwise repeat.
+	compiled *concurrent.Map[compileKey, compileResult]
+	// requests memoizes a whole resolution. Loading, chunk planning, and linking each ask for the same
+	// import again, and without a resolve hook the answer depends only on the file system.
+	requests *concurrent.Map[requestKey, requestResult]
+	// packages memoizes the nearest package.json for a package name, which is another directory walk.
+	packages *concurrent.Map[packageKey, packageResult]
+}
+
+// requestKey identifies one resolution request as a caller makes it.
+type requestKey struct {
+	importer string
+	spec     string
+}
+
+type requestResult struct {
+	path     string
+	external bool
+	err      error
+}
+
+// compileKey identifies one compiler resolution: the same specifier from the same importer always
+// reads the same files while a build runs.
+type compileKey struct {
+	importer string
+	spec     string
+}
+
+type compileResult struct {
+	abs      string
+	resolved bool
+	err      error
+}
+
+type packageKey struct {
+	dir  string
+	name string
+}
+
+type packageResult struct {
+	dir  string
+	meta packageMeta
+	ok   bool
 }
 
 type resolutionHost struct {
@@ -118,6 +164,9 @@ func New(cfg Config) (*Resolver, error) {
 		mode:      cfg.Mode,
 		cfg:       cfg,
 		externals: map[string]struct{}{},
+		compiled:  concurrent.NewMap[compileKey, compileResult](0),
+		requests:  concurrent.NewMap[requestKey, requestResult](0),
+		packages:  concurrent.NewMap[packageKey, packageResult](0),
 	}, nil
 }
 
@@ -189,7 +238,19 @@ func NormalizeModuleResolution(kind core.ModuleResolutionKind) core.ModuleResolu
 
 // Resolve resolves spec imported from importer to an absolute file path.
 func (r *Resolver) Resolve(importer, spec string) (resolved string, external bool, err error) {
-	return r.resolveSpec(importer, spec, true)
+	// A resolve hook can answer differently for the same request, so only a build without one is
+	// memoized; the compiler lookup underneath is cached either way.
+	if r.cfg.ResolveHook != nil {
+		return r.resolveSpec(importer, spec, true)
+	}
+	key := requestKey{importer: importer, spec: spec}
+	if cached, ok := r.requests.Get(key); ok {
+		return cached.path, cached.external, cached.err
+	}
+	resolved, external, err = r.resolveSpec(importer, spec, true)
+	// Two workers may resolve one request at once; both read the same files, so either answer stands.
+	r.requests.Set(key, requestResult{path: resolved, external: external, err: err})
+	return resolved, external, err
 }
 
 func (r *Resolver) resolveSpec(importer, spec string, allowModuleField bool) (string, bool, error) {
@@ -270,17 +331,22 @@ func (r *Resolver) resolveSpec(importer, spec string, allowModuleField bool) (st
 		r.NoteExternal(specPath)
 		return "", true, nil
 	}
-	if strings.HasPrefix(specPath, ".") || strings.HasPrefix(specPath, "/") {
+	if pathutil.IsPathLike(specPath) {
 		candidate := specPath
 		if !filepath.IsAbs(candidate) {
 			candidate = filepath.Join(filepath.Dir(importer), filepath.FromSlash(specPath))
 		}
-		if abs, err := modpath.AbsFile(r.fs, r.cwd, candidate); err == nil && (iq.Raw || iq.URL || asset.IsExt(modpath.LowerExt(abs))) {
-			id, err := r.assetResolved(abs, iq)
-			if err != nil {
-				return "", false, err
+		// Only an import that names an asset has to exist on disk here; everything else goes to the
+		// compiler resolver, which probes extensions. Asking the file system first would stat every
+		// relative module import for an answer the extension already gives.
+		if iq.Raw || iq.URL || asset.IsExt(modpath.LowerExt(candidate)) {
+			if abs, err := modpath.AbsFile(r.fs, r.cwd, candidate); err == nil {
+				id, err := r.assetResolved(abs, iq)
+				if err != nil {
+					return "", false, err
+				}
+				return id, false, nil
 			}
-			return id, false, nil
 		}
 	}
 	if allowModuleField && r.cfg.Format == "esm" {
@@ -316,6 +382,18 @@ func (r *Resolver) assetResolved(abs string, iq asset.Query) (string, error) {
 }
 
 func (r *Resolver) resolveWithCompiler(importer, spec string) (string, bool, error) {
+	key := compileKey{importer: importer, spec: spec}
+	if cached, ok := r.compiled.Get(key); ok {
+		return cached.abs, cached.resolved, cached.err
+	}
+	abs, resolved, err := r.lookupWithCompiler(importer, spec)
+	// Two workers may resolve the same key at once; both read the same files, so either answer stands.
+	r.compiled.Set(key, compileResult{abs: abs, resolved: resolved, err: err})
+	return abs, resolved, err
+}
+
+// lookupWithCompiler asks the TypeScript resolver, which probes candidate files on the real file system.
+func (r *Resolver) lookupWithCompiler(importer, spec string) (string, bool, error) {
 	containing, ok := tspath.TryRootedFilePathFromAbsolute(importer)
 	if !ok {
 		return "", false, fmt.Errorf("invalid importer path %s", importer)
@@ -347,7 +425,7 @@ func (r *Resolver) preferModuleField(importer, spec string) (string, bool, error
 	if !ok || sub != "" {
 		return "", false, nil
 	}
-	dir, meta, ok := findPackageMeta(r.fs, importer, name)
+	dir, meta, ok := r.findPackageMetaAt(filepath.Dir(importer), name)
 	if !ok || meta.hasExports() || meta.Module == "" {
 		return "", false, nil
 	}
@@ -503,7 +581,8 @@ func isPackageFile(path string) bool {
 }
 
 func packageSpecifier(spec string) (name, sub string, ok bool) {
-	if spec == "" || strings.HasPrefix(spec, ".") || strings.HasPrefix(spec, "/") || strings.HasPrefix(spec, "node:") {
+	// A path or a builtin names something other than an installed package.
+	if spec == "" || pathutil.IsPathLike(spec) || strings.HasPrefix(spec, "node:") {
 		return "", "", false
 	}
 	if strings.Contains(spec, ":") {
@@ -580,7 +659,7 @@ func (r *Resolver) missingEntryHint(spec, importer string) string {
 	if !ok {
 		return ""
 	}
-	dir, meta, ok := findPackageMeta(r.fs, importer, name)
+	dir, meta, ok := r.findPackageMetaAt(filepath.Dir(importer), name)
 	if !ok {
 		return ""
 	}
@@ -599,24 +678,33 @@ func (m packageMeta) hasExports() bool {
 	return len(body) > 0 && !bytes.Equal(body, []byte("null")) && !bytes.Equal(body, []byte("false"))
 }
 
-func findPackageMeta(fs vfs.FS, importer, name string) (string, packageMeta, bool) {
-	dir := filepath.Dir(importer)
-	for {
-		pkgJSON := filepath.Join(dir, "node_modules", filepath.FromSlash(name), "package.json")
+func findPackageMeta(fs vfs.FS, dir, name string) (string, packageMeta, bool) {
+	// UpDir yields dir and every directory above it, which is the order a package lookup searches.
+	for current := range pathutil.UpDir(dir, filepath.Dir) {
+		pkgJSON := filepath.Join(current, "node_modules", filepath.FromSlash(name), "package.json")
 		raw, err := modpath.ReadFile(fs, pkgJSON)
-		if err == nil {
-			var meta packageMeta
-			if json.Unmarshal(raw, &meta) != nil {
-				return "", packageMeta{}, false
-			}
-			return filepath.Dir(pkgJSON), meta, true
+		if err != nil {
+			continue
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
+		var meta packageMeta
+		if json.Unmarshal(raw, &meta) != nil {
 			return "", packageMeta{}, false
 		}
-		dir = parent
+		return filepath.Dir(pkgJSON), meta, true
 	}
+	return "", packageMeta{}, false
+}
+
+// findPackageMetaAt memoizes the package lookup for one directory and package name. The walk reads a
+// package.json per ancestor, and every specifier of a package repeats it.
+func (r *Resolver) findPackageMetaAt(dir, name string) (string, packageMeta, bool) {
+	key := packageKey{dir: dir, name: name}
+	if cached, ok := r.packages.Get(key); ok {
+		return cached.dir, cached.meta, cached.ok
+	}
+	gotDir, meta, ok := findPackageMeta(r.fs, dir, name)
+	r.packages.Set(key, packageResult{dir: gotDir, meta: meta, ok: ok})
+	return gotDir, meta, ok
 }
 
 func unsupportedSpecifier(spec string) error {

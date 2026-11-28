@@ -10,6 +10,7 @@ import (
 	"github.com/startracex/tsgo/pkg/ast"
 	"github.com/startracex/tsgo/pkg/scanner"
 	"github.com/startracex/tsgo/pkg/vfs"
+	"github.com/startracex/wangpkg/pkg/pathutil"
 )
 
 func IsPureDecl(src string, stmt *ast.Node) bool {
@@ -279,23 +280,21 @@ type SideEffectsField struct {
 // system. The result depends only on the directory tree, so a caller that asks about many files in
 // one tree can keep it.
 func FindSideEffectsField(fs vfs.FS, dir string) SideEffectsField {
-	for {
-		raw, err := modpath.ReadFile(fs, filepath.Join(dir, "package.json"))
-		if err == nil {
-			var meta struct {
-				SideEffects any `json:"sideEffects"`
-			}
-			if json.Unmarshal(raw, &meta) != nil || meta.SideEffects == nil {
-				return SideEffectsField{PkgDir: dir}
-			}
-			return SideEffectsField{PkgDir: dir, Value: meta.SideEffects, Found: true}
+	// UpDir yields dir and every directory above it, which is the order the field is searched in.
+	for current := range pathutil.UpDir(dir, filepath.Dir) {
+		raw, err := modpath.ReadFile(fs, filepath.Join(current, "package.json"))
+		if err != nil {
+			continue
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return SideEffectsField{}
+		var meta struct {
+			SideEffects any `json:"sideEffects"`
 		}
-		dir = parent
+		if json.Unmarshal(raw, &meta) != nil || meta.SideEffects == nil {
+			return SideEffectsField{PkgDir: current}
+		}
+		return SideEffectsField{PkgDir: current, Value: meta.SideEffects, Found: true}
 	}
+	return SideEffectsField{}
 }
 
 // Free reports whether file can be skipped when it is imported only for its side effects.

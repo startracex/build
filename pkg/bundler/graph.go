@@ -176,7 +176,7 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 		asyncEdges: sync.OnceValue(b.collectAsyncEdges),
 	}
 	b.types = sync.OnceValue(b.collectDeclarations)
-	b.walk = newWorkGroup(workers)
+	b.walk = newWorkGroup(ctx, workers)
 	if b.walk != nil {
 		b.walk.Context = ctx
 	}
@@ -242,7 +242,7 @@ func (b *bundler) rewriteDefines() error {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	return parallel(b.concurrency, len(ids), func(i int) error {
+	return parallel(b.ctx, b.concurrency, len(ids), func(i int) error {
 		id := ids[i]
 		unit := b.unit(id)
 		rewritten, stages, err := define.ApplyDefineDrop(unit.code, b.opts.Define, b.opts.Drop)
@@ -345,11 +345,11 @@ func (e *emitter) emitBundle(entry string) (*Result, error) {
 	if linkFmt == FormatIIFE || linkFmt == FormatUMD {
 		linkFmt = FormatCJS
 	}
-	js, err := e.linkModules(linkContext{format: linkFmt}, modpath.ModuleID(entry), nil)
+	js, linkedMaps, err := e.linkModules(linkContext{format: linkFmt}, modpath.ModuleID(entry), nil)
 	if err != nil {
 		return nil, err
 	}
 	linked := js
 	js = wrap.WrapFormat(js, string(emitFmt), e.output.Name)
-	return e.appResult(entry, js, linked, emitFmt)
+	return e.appResult(entry, js, linked, linkedMaps, emitFmt)
 }

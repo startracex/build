@@ -38,7 +38,7 @@ func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}
 	// Files are independent, so each one shrinks on its own worker; the results are applied in order
 	// afterwards, which keeps the entry text and the map files consistent.
 	out := make([]minifiedFile, len(result.Files))
-	err := parallel(b.concurrency, len(result.Files), func(i int) error {
+	err := parallel(b.ctx, b.concurrency, len(result.Files), func(i int) error {
 		file := &result.Files[i]
 		out[i].mapAt = -1
 		if modpath.LowerExt(file.Path) == ".css" {

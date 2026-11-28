@@ -6,14 +6,19 @@ import (
 	"github.com/startracex/build/pkg/sourcemap"
 )
 
-func (b *emitter) composeAppSourceMap(js, file string) *sourcemap.Map {
+// composeAppSourceMap composes the emitted text back to its sources. linkedMaps is the result of the
+// link that produced js, passed in rather than read from the emitter so callers can compose while
+// another chunk is still linking.
+func (b *emitter) composeAppSourceMap(js, file string, linkedMaps map[string]*sourcemap.Map) *sourcemap.Map {
 	var paths []string
 	for id := range b.units.Iterator() {
 		paths = append(paths, filepath.FromSlash(id))
 	}
-	root := modpath.DisplayRoot(b.cwd, paths)
+	root := ""
 	if b.rootDir != "" {
 		root = b.rootDir
+	} else {
+		root = modpath.DisplayRoot(b.cwd, paths)
 	}
 	var mods []sourcemap.ModuleMap
 	for id, unit := range b.units.Iterator() {
@@ -23,8 +28,8 @@ func (b *emitter) composeAppSourceMap(js, file string) *sourcemap.Map {
 		abs := filepath.FromSlash(id)
 		display := modpath.DisplayRel(root, abs)
 		jsMap := unit.jsMap
-		if b.linkedMaps != nil {
-			if remapped, ok := b.linkedMaps[id]; ok && !remapped.IsZero() {
+		if linkedMaps != nil {
+			if remapped, ok := linkedMaps[id]; ok && !remapped.IsZero() {
 				jsMap = remapped
 			}
 		}

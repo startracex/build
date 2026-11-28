@@ -1,10 +1,16 @@
 package resolve
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/startracex/tsgo/pkg/core"
+	"github.com/startracex/tsgo/pkg/tspath"
+	"github.com/startracex/tsgo/pkg/vfs"
+	"github.com/startracex/tsgo/pkg/vfs/osvfs"
 )
 
 // TestResolutionCompilerOptionsUsesConditionsAsGiven checks the resolver keeps tsconfig moduleResolution and adds no platform condition.
@@ -66,5 +72,109 @@ func TestNewStoresConfig(t *testing.T) {
 	}
 	if len(res.cfg.Conditions) != 1 || res.cfg.Conditions[0] != "browser" {
 		t.Fatalf("Conditions = %v", res.cfg.Conditions)
+	}
+}
+
+// countingFS counts the file-system queries a resolution makes.
+type countingFS struct {
+	vfs.FS
+	reads atomic.Int64
+}
+
+func (f *countingFS) FileExists(path tspath.RootedFilePath) bool {
+	f.reads.Add(1)
+	return f.FS.FileExists(path)
+}
+
+func (f *countingFS) DirectoryExists(path tspath.RootedDirectoryPath) bool {
+	f.reads.Add(1)
+	return f.FS.DirectoryExists(path)
+}
+
+func (f *countingFS) ReadFile(path tspath.RootedFilePath) (string, bool) {
+	f.reads.Add(1)
+	return f.FS.ReadFile(path)
+}
+
+func (f *countingFS) Stat(path tspath.RootedPath) vfs.FileInfo {
+	f.reads.Add(1)
+	return f.FS.Stat(path)
+}
+
+// resolveProject writes a project whose imports exercise both the relative and the package lookup.
+func resolveProject(t *testing.T) (dir string, fsys *countingFS) {
+	t.Helper()
+	dir = t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		abs := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("main.ts", "export const main = 1;\n")
+	write("util.ts", "export const util = 1;\n")
+	write("icon.svg", `<svg/>`)
+	write("node_modules/pkg/package.json", `{"name":"pkg","module":"./esm.js","main":"./cjs.js"}`)
+	write("node_modules/pkg/esm.js", "export const pkg = 1;\n")
+	return dir, &countingFS{FS: osvfs.FS()}
+}
+
+// TestResolveCacheSkipsSecondLookup covers the promise the cache makes: loading, chunk planning, and
+// linking ask for the same import, and only the first ask may read the file system.
+func TestResolveCacheSkipsSecondLookup(t *testing.T) {
+	dir, fsys := resolveProject(t)
+	res, err := New(Config{FS: fsys, CWD: dir, EntryDir: dir, Format: "esm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	importer := filepath.Join(dir, "main.ts")
+	// An asset import is the case that still probes the file system after the compiler cache, so it is
+	// the one that shows the request memo doing its job.
+	for _, spec := range []string{"./util.js", "./icon.svg", "pkg"} {
+		first, external, err := res.Resolve(importer, spec)
+		if err != nil || external || first == "" {
+			t.Fatalf("resolve %q = %q, external=%v, err=%v", spec, first, external, err)
+		}
+		reads := fsys.reads.Load()
+		second, external, err := res.Resolve(importer, spec)
+		if err != nil || external || second != first {
+			t.Fatalf("second resolve %q = %q, external=%v, err=%v", spec, second, external, err)
+		}
+		if got := fsys.reads.Load() - reads; got != 0 {
+			t.Fatalf("second resolve of %q read the file system %d times, want 0", spec, got)
+		}
+	}
+}
+
+// TestResolveHookNotCached keeps a plugin in control: a hook may answer differently per call, so the
+// memo must not swallow the second request.
+func TestResolveHookNotCached(t *testing.T) {
+	dir, fsys := resolveProject(t)
+	var calls atomic.Int64
+	res, err := New(Config{
+		FS:       fsys,
+		CWD:      dir,
+		EntryDir: dir,
+		Format:   "esm",
+		ResolveHook: func(importer, spec string) (string, bool, bool, error) {
+			calls.Add(1)
+			return "", false, false, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	importer := filepath.Join(dir, "main.ts")
+	for range 2 {
+		if _, _, err := res.Resolve(importer, "./util.js"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("resolve hook calls = %d, want 2", got)
 	}
 }

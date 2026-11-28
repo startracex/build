@@ -85,8 +85,7 @@ func (b *emitter) emitSplit(entries []string) (*Result, error) {
 		}
 	}
 
-	var files []Output
-	manifest := map[string]string{}
+	var plans []chunkPlan
 
 	// Manual chunk assignments override automatic placement.
 	manualGroups := map[string][]string{}
@@ -110,13 +109,7 @@ func (b *emitter) emitSplit(entries []string) (*Result, error) {
 		for _, id := range ids {
 			b.chunkPaths[id] = rel
 		}
-		js, err := b.linkChunk(ids[0], rel, ids)
-		if err != nil {
-			return nil, err
-		}
-		out := filepath.Join(b.output.OutDir, filepath.FromSlash(rel))
-		files = append(files, Output{Path: out, Data: js})
-		manifest[rel] = out
+		plans = append(plans, chunkPlan{rel: rel, entryID: ids[0], preserve: ids, manifestKey: rel})
 	}
 
 	if len(sharedMods) > 0 {
@@ -128,14 +121,7 @@ func (b *emitter) emitSplit(entries []string) (*Result, error) {
 			}
 			b.chunkPaths[id] = sharedRel
 		}
-		root := sharedIDs[0]
-		js, err := b.linkChunk(root, sharedRel, sharedIDs)
-		if err != nil {
-			return nil, err
-		}
-		out := filepath.Join(b.output.OutDir, filepath.FromSlash(sharedRel))
-		files = append(files, Output{Path: out, Data: js})
-		manifest[sharedRel] = out
+		plans = append(plans, chunkPlan{rel: sharedRel, entryID: sharedIDs[0], preserve: sharedIDs, manifestKey: sharedRel})
 	}
 
 	asyncRootList := keysOf(asyncRoots)
@@ -173,29 +159,35 @@ func (b *emitter) emitSplit(entries []string) (*Result, error) {
 				b.chunkPaths[id] = chunkRel
 			}
 		}
-		js, err := b.linkChunk(root, chunkRel, nil)
-		if err != nil {
-			return nil, err
-		}
-		out := filepath.Join(b.output.OutDir, filepath.FromSlash(chunkRel))
-		files = append(files, Output{Path: out, Data: js})
-		manifest[root] = out
+		plans = append(plans, chunkPlan{rel: chunkRel, entryID: root, manifestKey: root})
 	}
 
-	var entryJS string
-	entryOut := make(map[string]string, len(entries))
+	// Every chunk is its own file, and what one chunk contains was settled above, so the links run on
+	// bounded workers. The plan order still decides the file order, whichever worker finishes first.
+	//
+	// The link input is rendered once here, before any worker starts: it is the one memo the workers
+	// share, and filling it on first use would let two of them write it at the same time.
+	b.linkInput()
+	chunkJS, err := b.linkPlans(plans)
+	if err != nil {
+		return nil, err
+	}
+	var files []Output
+	manifest := map[string]string{}
+	for i, plan := range plans {
+		out := filepath.Join(b.output.OutDir, filepath.FromSlash(plan.rel))
+		files = append(files, Output{Path: out, Data: chunkJS[i]})
+		manifest[plan.manifestKey] = out
+	}
+
+	entryPlans := make([]entryPlan, len(entries))
 	for i, e := range entries {
 		rel := filepath.Base(modpath.JavascriptOutputAbs(e))
 		if r, err := filepath.Rel(rootDir, modpath.JavascriptOutputAbs(e)); err == nil {
 			rel = filepath.ToSlash(r)
 		}
-		emitFmt := b.output.Format
-		linkFmt := emitFmt
-		if linkFmt == FormatIIFE || linkFmt == FormatUMD {
-			linkFmt = FormatCJS
-		}
 		// Chunk imports resolve from the entry's output directory, which a name pattern can move; hashing changes only the file name.
-		entryRel, fullPath := b.renderedEntryRel(rel, emitFmt, "")
+		entryRel, fullPath := b.renderedEntryRel(rel, b.output.Format, "")
 		entryDir := filepath.Dir(entryRel)
 		if fullPath {
 			if r, err := filepath.Rel(b.output.OutDir, entryRel); err == nil {
@@ -206,34 +198,28 @@ func (b *emitter) emitSplit(entries []string) (*Result, error) {
 		if entryDir != "" {
 			chunk = entryDir + "/index.js"
 		}
-		linked, err := b.linkModules(linkContext{format: linkFmt, chunk: chunk}, modpath.ModuleID(e), nil)
-		if err != nil {
-			return nil, err
+		entryPlans[i] = entryPlan{entry: e, rel: rel, chunk: chunk}
+	}
+	entryFiles, err := b.linkEntries(entryPlans)
+	if err != nil {
+		return nil, err
+	}
+
+	var entryJS string
+	entryOut := make(map[string]string, len(entries))
+	for i, plan := range entryPlans {
+		got := entryFiles[i]
+		if got.mapData != "" {
+			files = append(files, Output{Path: got.out + ".map", Data: got.mapData})
 		}
-		js := wrap.WrapFormat(linked, string(emitFmt), b.output.Name)
-		out := b.entryOutputPath(rel, emitFmt, js)
-		if b.output.sourceMap(b.compilerOpts) {
-			mapName := filepath.Base(out) + ".map"
-			js = strings.TrimRight(js, "\n") + "\n//# sourceMappingURL=" + mapName + "\n"
-			mapData := b.composeAppSourceMap(linked, filepath.Base(out))
-			if emitFmt == FormatIIFE || emitFmt == FormatUMD {
-				if n := sourcemap.LinesBeforeSourceComment(js); n > 0 {
-					mapData = sourcemap.OffsetLines(mapData, n)
-				}
-				if indent := wrap.BodyIndentCols(string(emitFmt)); indent > 0 {
-					mapData = sourcemap.OffsetColumns(mapData, indent)
-				}
-			}
-			files = append(files, Output{Path: out + ".map", Data: mapData.JSON()})
-		}
-		files = append(files, Output{Path: out, Data: js})
-		entryOut[e] = out
+		files = append(files, Output{Path: got.out, Data: got.js})
+		entryOut[plan.entry] = got.out
 		if i == 0 {
-			entryJS = js
+			entryJS = got.js
 		}
 		// An HTML page rewrites its script src from this table.
-		b.sources[filepath.ToSlash(e)] = out
-		manifest[e] = out
+		b.sources[filepath.ToSlash(plan.entry)] = got.out
+		manifest[plan.entry] = got.out
 	}
 
 	result := &Result{Files: files, Manifest: manifest, entry: entryJS}
@@ -243,6 +229,84 @@ func (b *emitter) emitSplit(entries []string) (*Result, error) {
 		}
 	}
 	return result, nil
+}
+
+// chunkPlan is one chunk file decided before any of them is linked.
+type chunkPlan struct {
+	rel         string
+	entryID     string
+	preserve    []string
+	manifestKey string
+}
+
+// entryPlan is one entry file decided before any of them is linked.
+type entryPlan struct {
+	entry string
+	rel   string
+	chunk string
+}
+
+// entryFile is the linked result of one entry.
+type entryFile struct {
+	out     string
+	js      string
+	mapData string
+}
+
+// linkPlans links every chunk, on bounded workers when the build is concurrent.
+func (b *emitter) linkPlans(plans []chunkPlan) ([]string, error) {
+	out := make([]string, len(plans))
+	err := parallel(b.ctx, b.concurrency, len(plans), func(i int) error {
+		js, err := b.linkChunk(plans[i].entryID, plans[i].rel, plans[i].preserve)
+		if err != nil {
+			return err
+		}
+		out[i] = js
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// linkEntries links and wraps every entry, on bounded workers when the build is concurrent.
+func (b *emitter) linkEntries(plans []entryPlan) ([]entryFile, error) {
+	out := make([]entryFile, len(plans))
+	emitFmt := b.output.Format
+	linkFmt := emitFmt
+	if linkFmt == FormatIIFE || linkFmt == FormatUMD {
+		linkFmt = FormatCJS
+	}
+	err := parallel(b.ctx, b.concurrency, len(plans), func(i int) error {
+		plan := plans[i]
+		linked, linkedMaps, err := b.linkModules(linkContext{format: linkFmt, chunk: plan.chunk}, modpath.ModuleID(plan.entry), nil)
+		if err != nil {
+			return err
+		}
+		js := wrap.WrapFormat(linked, string(emitFmt), b.output.Name)
+		out[i].out = b.entryOutputPath(plan.rel, emitFmt, js)
+		if b.output.sourceMap(b.compilerOpts) {
+			mapName := filepath.Base(out[i].out) + ".map"
+			js = strings.TrimRight(js, "\n") + "\n//# sourceMappingURL=" + mapName + "\n"
+			mapData := b.composeAppSourceMap(linked, filepath.Base(out[i].out), linkedMaps)
+			if emitFmt == FormatIIFE || emitFmt == FormatUMD {
+				if n := sourcemap.LinesBeforeSourceComment(js); n > 0 {
+					mapData = sourcemap.OffsetLines(mapData, n)
+				}
+				if indent := wrap.BodyIndentCols(string(emitFmt)); indent > 0 {
+					mapData = sourcemap.OffsetColumns(mapData, indent)
+				}
+			}
+			out[i].mapData = mapData.JSON()
+		}
+		out[i].js = js
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // entryOutputPath resolves a name template, EntryFileNames, or the rootDir-relative layout.
@@ -318,7 +382,8 @@ func entryRelPath(rootDir, abs string) string {
 // linkChunk links one chunk in the output's own format, which is what the entry that imports it
 // expects; the chunk file itself is written without a wrapper.
 func (b *emitter) linkChunk(entryID, chunkRel string, preserve []string) (string, error) {
-	js, err := b.linkModules(linkContext{format: b.output.Format, chunk: chunkRel}, entryID, preserve)
+	// A chunk file carries no source map of its own, so the per-module maps are dropped here.
+	js, _, err := b.linkModules(linkContext{format: b.output.Format, chunk: chunkRel}, entryID, preserve)
 	if err != nil {
 		return "", err
 	}
@@ -342,7 +407,7 @@ func (b *bundler) collectStaticDeps() map[string][]string {
 	ids := b.unitIDs()
 	out := make(map[string][]string, len(ids))
 	resolved := make([][]string, len(ids))
-	_ = parallel(b.concurrency, len(ids), func(i int) error {
+	_ = parallel(b.ctx, b.concurrency, len(ids), func(i int) error {
 		id := ids[i]
 		unit := b.unit(id)
 		file := unit.file
@@ -376,7 +441,7 @@ func (b *bundler) collectAsyncEdges() map[string]map[string]bool {
 	ids := b.unitIDs()
 	edges := make(map[string]map[string]bool, len(ids))
 	found := make([]map[string]bool, len(ids))
-	_ = parallel(b.concurrency, len(ids), func(i int) error {
+	_ = parallel(b.ctx, b.concurrency, len(ids), func(i int) error {
 		id := ids[i]
 		unit := b.unit(id)
 		file := unit.file

@@ -101,11 +101,7 @@ func hasSourceMappingURL(rest string) bool {
 	if rest == "" || (rest[0] != '#' && rest[0] != '@') {
 		return false
 	}
-	rest = rest[1:]
-	if rest == "" || rest[0] != ' ' {
-		return false
-	}
-	return strings.HasPrefix(rest[1:], "sourceMappingURL=")
+	return strings.HasPrefix(rest[1:], " sourceMappingURL=")
 }
 
 // ParseEmittedJS parses transpiled JavaScript for AST-based rewrites.
