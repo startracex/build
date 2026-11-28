@@ -97,7 +97,13 @@ func transformOrRewrite(m *Map, fn func(string) string) *Map {
 	if json.Unmarshal([]byte(m.JSON()), &raw) != nil {
 		return m
 	}
-	mappings, _ := raw["mappings"].(string)
+	mappings, ok := raw["mappings"].(string)
+	if !ok {
+		// An index map (sections) carries no top-level mappings, and the spec allows one or the other,
+		// never both: writing a mappings key here would leave the sections unread by every consumer.
+		// Such a map is passed through as written rather than shifted.
+		return m
+	}
 	raw["mappings"] = fn(mappings)
 	buf, err := marshalMap(raw)
 	if err != nil {

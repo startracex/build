@@ -78,6 +78,34 @@ func TestApplySourceMapConfigDropsContent(t *testing.T) {
 	}
 }
 
+// TestFieldEditKeepsUnknownKeys guards why the decoded form is an open object rather than a struct:
+// a map written by another tool carries keys this package never reads, and re-encoding has to carry them through untouched.
+// A struct would silently drop every one of them.
+func TestFieldEditKeepsUnknownKeys(t *testing.T) {
+	text := `{"version":3,"file":"out.js","sources":["in.ts"],"names":[],"mappings":"AAAA",` +
+		`"x_google_ignoreList":[0],"debugId":"abc","ignoreList":[0],"custom":{"nested":[1,2]}}`
+	m, err := ParseMap(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A field edit is what forces the decode/re-encode path, so this is where a struct would lose them.
+	fields := mapFields(t, RetargetSourceMap(m, "a.js", "in.ts", "src", "", ""))
+	for _, key := range []string{"x_google_ignoreList", "debugId", "ignoreList", "custom"} {
+		if _, ok := fields[key]; !ok {
+			t.Fatalf("%s was dropped: %v", key, fields)
+		}
+	}
+	if got := fields["debugId"]; got != "abc" {
+		t.Fatalf("debugId = %v", got)
+	}
+	// A value the package does not understand keeps its shape, nesting included.
+	custom, _ := fields["custom"].(map[string]any)
+	nested, _ := custom["nested"].([]any)
+	if len(nested) != 2 {
+		t.Fatalf("custom = %v", fields["custom"])
+	}
+}
+
 func mapFields(t *testing.T, m *Map) map[string]any {
 	t.Helper()
 	var raw map[string]any

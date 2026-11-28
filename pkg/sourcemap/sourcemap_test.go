@@ -52,6 +52,28 @@ func TestRemapEditsKeepsUnmappedSegments(t *testing.T) {
 	}
 }
 
+// TestIndexMapIsNotRewritten guards an index map (sections) against a transform that cannot apply to it:
+// the spec allows mappings or sections, never both, so inventing a top-level mappings here would make
+// every consumer read the empty regular map and drop the sections.
+func TestIndexMapIsNotRewritten(t *testing.T) {
+	text := `{"version":3,"sections":[{"offset":{"line":0,"column":0},"map":{"version":3,"sources":["a.ts"],"mappings":"AAAA"}}]}`
+	m, err := ParseMap(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := OffsetLines(m, 1).JSON()
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(got), &raw); err != nil {
+		t.Fatalf("map is not JSON: %v\n%s", err, got)
+	}
+	if _, ok := raw["mappings"]; ok {
+		t.Fatalf("a top-level mappings was invented beside sections: %s", got)
+	}
+	if _, ok := raw["sections"]; !ok {
+		t.Fatalf("sections lost: %s", got)
+	}
+}
+
 // TestRemapEditsPreservesMapFields guards that a mappings-only rewrite keeps sourceRoot and does not
 // invent a null names array.
 func TestRemapEditsPreservesMapFields(t *testing.T) {
