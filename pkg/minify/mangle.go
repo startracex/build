@@ -8,8 +8,8 @@ import (
 )
 
 // mangle renames local bindings, returning the edits that rewrite every declaration and reference.
-func mangle(src string, topLevel bool) ([]sourcemap.Edit, error) {
-	file, err := parse(src)
+func mangle(cache *sourceCache, src string, topLevel bool) ([]sourcemap.Edit, error) {
+	file, err := cache.parseTree(src)
 	if err != nil {
 		return nil, err
 	}

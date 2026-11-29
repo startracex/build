@@ -87,6 +87,21 @@ func (m *Map) IsZero() bool {
 	return m == nil || (m.fields == nil && !m.split && m.text == "")
 }
 
+// Clone returns an independent copy with a decoded cache of its own.
+// A map memoizes decoded segments on the receiver, so two workers that compose the same map
+// would write those fields at once; each worker takes a clone instead.
+func (m *Map) Clone() *Map {
+	if m.IsZero() {
+		return nil
+	}
+	clone := *m
+	if m.fields != nil {
+		clone.fields = cloneFields(m.fields)
+	}
+	clone.decoded, clone.fallback = nil, ""
+	return &clone
+}
+
 // decode returns parsed segments, memoized on the receiver.
 // Unlike a transform, it leaves the receiver content unchanged;
 // the cache mirrors the text, so shared maps produce identical results, and each module map is decoded once per build.

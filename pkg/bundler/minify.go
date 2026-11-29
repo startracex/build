@@ -11,8 +11,7 @@ import (
 )
 
 // minifiedFile is what one worker produced for one emitted file.
-// Nothing is written to the result until every worker is done,
-// so the reads a worker makes stay valid.
+// Nothing is written to the result until every worker is done, so the reads a worker makes stay valid.
 type minifiedFile struct {
 	code string
 	// mapData replaces the .map file at mapAt when mapAt is not negative.
@@ -24,9 +23,46 @@ type minifiedFile struct {
 	entry bool
 }
 
+// minifyShape is the part of an output that decides the text minify sees.
+// Where the files land is left out, since two targets that differ only by directory emit the same text.
+type minifyShape struct {
+	format         Format
+	name           string
+	nameTemplate   string
+	entryFileNames string
+	chunkFileNames string
+	assetFileNames string
+	publicPath     string
+	depsDir        string
+}
+
+// shareMinifyOutputs reports whether two outputs could emit the same JavaScript.
+// Without such a pair nothing can hit the cache, so the stage skips it rather than hashing every file.
+func shareMinifyOutputs(outputs []OutputOptions) bool {
+	seen := make(map[minifyShape]struct{}, len(outputs))
+	for _, out := range outputs {
+		shape := minifyShape{
+			format:         out.Format,
+			name:           out.Name,
+			nameTemplate:   out.NameTemplate,
+			entryFileNames: out.EntryFileNames,
+			chunkFileNames: out.ChunkFileNames,
+			assetFileNames: out.AssetFileNames,
+			publicPath:     out.PublicPath,
+			depsDir:        out.DepsDir,
+		}
+		if _, ok := seen[shape]; ok {
+			return true
+		}
+		seen[shape] = struct{}{}
+	}
+	return false
+}
+
 // minifyFiles shrinks every emitted JavaScript file and folds the shrink into its source map.
 // Top-level names are private to each emitted file, so they are renamed as well.
-func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}) error {
+// share enables the text cache, which only two outputs of the same shape can hit.
+func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}, share bool) error {
 	if result == nil || !b.opts.Minify {
 		return nil
 	}
@@ -36,9 +72,11 @@ func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}
 			maps[file.Path] = i
 		}
 	}
-	// Files are independent, so each one shrinks on its own worker;
-	// the results are applied in order afterwards,
-	// which keeps the entry text and the map files consistent.
+	// One build can emit the same text under two paths, as in a build that writes one directory per target.
+	var cache *minify.Cache
+	if share {
+		cache = minify.NewCache()
+	}
 	out := make([]minifiedFile, len(result.Files))
 	err := parallel(b.ctx, b.concurrency, len(result.Files), func(i int) error {
 		file := &result.Files[i]
@@ -58,7 +96,7 @@ func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}
 		// An IIFE declares its global name as a top-level var; renaming it would break consumers.
 		// The wrapped body is function scoped and still mangled.
 		_, mt := mangleTopLevel[file.Path]
-		res, err := minify.Minify(file.Path, code, minify.Options{
+		res, err := cache.Minify(file.Path, code, minify.Options{
 			Compress:       true,
 			Mangle:         true,
 			MangleTopLevel: mt,

@@ -255,6 +255,63 @@ func TestMinifyFormatSurvivesGenerateRename(t *testing.T) {
 	}
 }
 
+// Only outputs of the same shape can emit the same text, so only a pair of them turns the cache on.
+func TestShareMinifyOutputs(t *testing.T) {
+	same := []OutputOptions{
+		{OutFile: "a/out.js", Format: FormatESM},
+		{OutFile: "b/out.js", Format: FormatESM},
+	}
+	if !shareMinifyOutputs(same) {
+		t.Fatal("outputs that differ only by directory should share")
+	}
+	for name, outputs := range map[string][]OutputOptions{
+		"one output":  {{OutFile: "a/out.js", Format: FormatESM}},
+		"format":      {{OutFile: "a/out.js", Format: FormatESM}, {OutFile: "b/out.js", Format: FormatCJS}},
+		"global name": {{OutFile: "a/out.js", Format: FormatIIFE, Name: "A"}, {OutFile: "b/out.js", Format: FormatIIFE, Name: "B"}},
+		"public path": {{OutFile: "a/out.js", Format: FormatESM, PublicPath: "/a/"}, {OutFile: "b/out.js", Format: FormatESM, PublicPath: "/b/"}},
+	} {
+		if shareMinifyOutputs(outputs) {
+			t.Fatalf("%s: the cache should stay off", name)
+		}
+	}
+}
+
+// Two outputs that carry the same JavaScript share one minify run, and each still maps to its own file.
+func TestMinifySharesResultAcrossOutputs(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.ts"), minifyEntry)
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Minify:  true,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{
+			{OutFile: filepath.Join(dir, "a.mjs"), SourceMap: new(true)},
+			{OutFile: filepath.Join(dir, "b.mjs"), SourceMap: new(true)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The trailer names each output, so the shared part is the text before it.
+	shared := func(name string) string {
+		code := outputNamed(t, result.Files, name)
+		body, _, _ := strings.Cut(code, "//# sourceMappingURL=")
+		return body
+	}
+	if a, b := shared("a.mjs"), shared("b.mjs"); a != b {
+		t.Fatalf("outputs of the same text differ:\n%s\n%s", a, b)
+	}
+	for _, name := range []string{"a.mjs.map", "b.mjs.map"} {
+		m, err := sourcemap.ParseMap(outputNamed(t, result.Files, name))
+		if err != nil {
+			t.Fatalf("%s does not parse: %v", name, err)
+		}
+		if text := m.JSON(); !strings.Contains(text, "index.ts") || !strings.Contains(text, "greet") {
+			t.Fatalf("%s lost its source or content: %s", name, text)
+		}
+	}
+}
+
 func TestGenerateSeesMinifiedJS(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), minifyEntry)

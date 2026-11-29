@@ -37,6 +37,24 @@ type Result struct {
 // maxCompressPasses bounds the fold loop; one pass rewrites one nesting level, so this limits how deep a fold may nest.
 const maxCompressPasses = 8
 
+// sourceCache keeps the tree of the last parsed text.
+type sourceCache struct {
+	file *ast.SourceFile
+	src  string
+}
+
+func (c *sourceCache) parseTree(src string) (*ast.SourceFile, error) {
+	if c.file != nil && c.src == src {
+		return c.file, nil
+	}
+	file, err := parse(src)
+	if err != nil {
+		return nil, err
+	}
+	c.src, c.file = src, file
+	return file, nil
+}
+
 // Minify parses src as JavaScript and returns its compact form.
 // fileName names the input in the returned map; JSX is rejected, so transform it before minifying.
 func Minify(fileName, src string, opts Options) (Result, error) {
@@ -49,10 +67,11 @@ func Minify(fileName, src string, opts Options) (Result, error) {
 		lineOffset = 1
 	}
 	var stages []stage
+	tree := &sourceCache{}
 	cur := body
 	if opts.Compress {
 		// Loosening first lets a const join a let run when the passes merge declarations.
-		edits, err := loosenConsts(cur)
+		edits, err := loosenConsts(tree, cur)
 		if err != nil {
 			return Result{}, err
 		}
@@ -65,7 +84,7 @@ func Minify(fileName, src string, opts Options) (Result, error) {
 			cur = next
 		}
 		for range maxCompressPasses {
-			edits, err := compress(cur)
+			edits, err := compress(tree, cur)
 			if err != nil {
 				return Result{}, err
 			}
@@ -81,7 +100,7 @@ func Minify(fileName, src string, opts Options) (Result, error) {
 		}
 	}
 	if opts.Mangle {
-		edits, err := mangle(cur, opts.MangleTopLevel)
+		edits, err := mangle(tree, cur, opts.MangleTopLevel)
 		if err != nil {
 			return Result{}, err
 		}
@@ -94,7 +113,7 @@ func Minify(fileName, src string, opts Options) (Result, error) {
 			cur = next
 		}
 	}
-	code, points, err := print(cur, newOrigin(body, lineOffset, stages))
+	code, points, err := print(tree, cur, newOrigin(body, lineOffset, stages))
 	if err != nil {
 		return Result{}, err
 	}

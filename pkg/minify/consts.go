@@ -11,8 +11,8 @@ import (
 // so the only guarantee dropped is the one that would throw on a reassignment this file never performs.
 // A module-scope declaration keeps const, matching oxc-minify:
 // it is the shape the module publishes, and reading the emitted file should still show it.
-func loosenConsts(src string) ([]sourcemap.Edit, error) {
-	file, err := parse(src)
+func loosenConsts(cache *sourceCache, src string) ([]sourcemap.Edit, error) {
+	file, err := cache.parseTree(src)
 	if err != nil {
 		return nil, err
 	}

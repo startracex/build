@@ -6,6 +6,29 @@ import (
 	"testing"
 )
 
+// TestCloneIsIndependent guards the copy a shared map needs: retargeting a clone leaves the original alone.
+func TestCloneIsIndependent(t *testing.T) {
+	original, err := ParseMap(`{"version":3,"sources":["a.ts"],"mappings":"AAAA"}`)
+	if err != nil || original.IsZero() {
+		t.Fatalf("parse: %v", err)
+	}
+	clone := original.Clone()
+	if clone == original {
+		t.Fatal("Clone returned the same map")
+	}
+	retargeted := RetargetSourceMap(clone, "", "b.js", "", "", "")
+	if text := original.JSON(); !strings.Contains(text, "a.ts") {
+		t.Fatalf("the original changed: %s", text)
+	}
+	if text := retargeted.JSON(); !strings.Contains(text, "b.js") {
+		t.Fatalf("the clone kept the old source: %s", text)
+	}
+	var zero *Map
+	if zero.Clone() != nil {
+		t.Fatal("a missing map should clone to nil")
+	}
+}
+
 // TestEncodeMappingsColKeepsUnmappedSegments guards segments that mark generated-only code:
 // they have one field and must not be re-encoded as mapped segments with source -1.
 func TestEncodeMappingsColKeepsUnmappedSegments(t *testing.T) {

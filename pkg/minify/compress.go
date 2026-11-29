@@ -11,8 +11,8 @@ import (
 )
 
 // compress returns one pass of dead-code and size edits; callers repeat it because a fold can expose another.
-func compress(src string) ([]sourcemap.Edit, error) {
-	file, err := parse(src)
+func compress(cache *sourceCache, src string) ([]sourcemap.Edit, error) {
+	file, err := cache.parseTree(src)
 	if err != nil {
 		return nil, err
 	}

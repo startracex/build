@@ -25,8 +25,8 @@ type opaque struct {
 
 // print drops trivia, keeps one space where two tokens would merge,
 // and adds the semicolons that the removed line breaks used to supply.
-func print(src string, org *origin) (string, []sourcemap.Point, error) {
-	file, err := parse(src)
+func print(cache *sourceCache, src string, org *origin) (string, []sourcemap.Point, error) {
+	file, err := cache.parseTree(src)
 	if err != nil {
 		return "", nil, err
 	}

@@ -273,7 +273,7 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 		}
 	}
 	merged.Sources = state.mergedSources()
-	if err := b.minifyFiles(merged, mangleTopLevel); err != nil {
+	if err := b.minifyFiles(merged, mangleTopLevel, shareMinifyOutputs(outputs)); err != nil {
 		return nil, err
 	}
 	hookCtx := ctx
