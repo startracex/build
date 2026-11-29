@@ -5,18 +5,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/startracex/build/pkg/asset"
 	"github.com/startracex/build/pkg/bundler"
+	"github.com/startracex/build/pkg/compileropts"
 	"github.com/startracex/build/pkg/modpath"
 	"github.com/startracex/build/pkg/resolve"
-	"github.com/startracex/tsgo/pkg/ast"
 	"github.com/startracex/tsgo/pkg/bundled"
 	"github.com/startracex/tsgo/pkg/collections"
 	"github.com/startracex/tsgo/pkg/core"
-	"github.com/startracex/tsgo/pkg/diagnostics"
-	"github.com/startracex/tsgo/pkg/locale"
 	"github.com/startracex/tsgo/pkg/tsoptions"
 	"github.com/startracex/tsgo/pkg/tspath"
 	"github.com/startracex/tsgo/pkg/vfs/osvfs"
@@ -136,12 +133,12 @@ func readTSConfig(path string) (*tsoptions.ParsedCommandLine, tspath.RootedFileP
 	fs := bundled.WrapFS(osvfs.FS())
 	parsed, diags := tsoptions.GetParsedCommandLineOfConfigFile(rooted, nil, nil, tsoptions.NewDefaultParseConfigHost(fs), nil)
 	if parsed == nil {
-		if err := diagnosticError(diags); err != nil {
+		if err := compileropts.ErrorFromCodes(diags); err != nil {
 			return nil, "", err
 		}
 		return nil, "", fmt.Errorf("cannot read %s", abs)
 	}
-	if err := diagnosticError(append(diags, parsed.Errors...)); err != nil {
+	if err := compileropts.ErrorFromCodes(append(diags, parsed.Errors...)); err != nil {
 		return nil, "", err
 	}
 	return parsed, rooted, nil
@@ -224,23 +221,4 @@ func formatFromModule(kind core.ModuleKind) bundler.Format {
 		return bundler.FormatCJS
 	}
 	return bundler.FormatESM
-}
-
-func diagnosticError(diags []*ast.Diagnostic) error {
-	var b strings.Builder
-	n := 0
-	for _, diag := range diags {
-		if diag == nil || diag.Category() != diagnostics.CategoryError {
-			continue
-		}
-		if n > 0 {
-			b.WriteByte('\n')
-		}
-		fmt.Fprintf(&b, "TS%d: %s", diag.Code(), diag.Localize(locale.Default))
-		n++
-	}
-	if n == 0 {
-		return nil
-	}
-	return errors.New(b.String())
 }

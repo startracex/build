@@ -56,14 +56,22 @@ func ParseCompilerOptions(text string) (*core.CompilerOptions, error) {
 	return parsed.ParsedConfig.CompilerOptions, nil
 }
 
+// ErrorFromDiagnostics formats diagnostics that name a file, as a linked module does.
 func ErrorFromDiagnostics(path, src string, diags []*ast.Diagnostic) error {
 	return ErrorFromDiagnosticsWhere(path, src, diags, nil)
 }
 
+// ErrorFromCodes formats diagnostics that name no file, as a tsconfig.json parse error does.
+func ErrorFromCodes(diags []*ast.Diagnostic) error {
+	return ErrorFromDiagnosticsWhere("", "", diags, nil)
+}
+
 // ErrorFromDiagnosticsWhere also applies keep, so a caller can ignore diagnostics it does not act on.
+// A location is printed only when either part of it is known.
 func ErrorFromDiagnosticsWhere(path, src string, diags []*ast.Diagnostic, keep func(*ast.Diagnostic) bool) error {
 	var b strings.Builder
 	n := 0
+	locate := path != "" || src != ""
 	for _, d := range diags {
 		if d == nil || d.Category() != diagnostics.CategoryError {
 			continue
@@ -74,8 +82,12 @@ func ErrorFromDiagnosticsWhere(path, src string, diags []*ast.Diagnostic, keep f
 		if n > 0 {
 			b.WriteByte('\n')
 		}
-		line, col := lineCol(src, d.Pos())
-		fmt.Fprintf(&b, "%s:%d:%d: TS%d: %s", path, line, col, d.Code(), d.Localize(locale.Default))
+		if locate {
+			line, col := lineCol(src, d.Pos())
+			fmt.Fprintf(&b, "%s:%d:%d: TS%d: %s", path, line, col, d.Code(), d.Localize(locale.Default))
+		} else {
+			fmt.Fprintf(&b, "TS%d: %s", d.Code(), d.Localize(locale.Default))
+		}
 		n++
 	}
 	if n == 0 {

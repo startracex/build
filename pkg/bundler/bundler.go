@@ -1130,25 +1130,6 @@ func (b *bundler) transpileCompilerOptions(moduleKind core.ModuleKind, sourceMap
 	return b.transpileOptionsFor(moduleKind, sourceMap).CompilerOptions()
 }
 
-func lineCol(src string, pos int) (int, int) {
-	if pos < 0 {
-		pos = 0
-	}
-	if pos > len(src) {
-		pos = len(src)
-	}
-	line, col := 1, 1
-	for i := 0; i < pos; i++ {
-		if src[i] == '\n' {
-			line++
-			col = 1
-			continue
-		}
-		col++
-	}
-	return line, col
-}
-
 func combineResolveHook(ctx context.Context, plugins []plugin.Plugin, user func(importer, specifier string) (resolved string, ok bool, err error)) func(importer, spec string) (string, bool, bool, error) {
 	hookCtx := ctx
 	return func(importer, spec string) (string, bool, bool, error) {

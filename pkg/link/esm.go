@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/startracex/build/pkg/compileropts"
 	"github.com/startracex/build/pkg/filepath"
 	"github.com/startracex/build/pkg/jsedit"
 	"github.com/startracex/build/pkg/modpath"
@@ -115,7 +116,7 @@ func (n *namer) take(preferred string) string {
 
 func parseLinkedModule(ctx *linkContext, id, src, path string) (*esModule, error) {
 	file := jsedit.ParseEmittedJS(src)
-	if err := errorFromDiagnostics(id, src, file.Diagnostics()); err != nil {
+	if err := compileropts.ErrorFromDiagnostics(id, src, file.Diagnostics()); err != nil {
 		return nil, err
 	}
 	impPath := path
