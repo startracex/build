@@ -12,17 +12,17 @@ func Ext(path string) string {
 	return filepath.Ext(path)
 }
 
-// LowerExt returns the lowercase extension including the leading dot.
+// LowerExt returns the lowercase extension, including the dot, or an empty string when absent.
 func LowerExt(path string) string {
 	return strings.ToLower(Ext(path))
 }
 
-// Stem returns path without its extension.
+// Stem returns path with its final extension removed.
 func Stem(path string) string {
 	return strings.TrimSuffix(path, Ext(path))
 }
 
-// BaseStem returns the base name of path without its extension.
+// BaseStem returns the file name of path without its extension.
 func BaseStem(path string) string {
 	base := filepath.Base(path)
 	return strings.TrimSuffix(base, Ext(base))

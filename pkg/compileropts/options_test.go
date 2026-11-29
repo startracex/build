@@ -52,7 +52,8 @@ func TestEmitKeyIgnoresTypeCheckOptions(t *testing.T) {
 	}
 }
 
-// TestEmitKeyQuotesValues checks that a separator inside a value cannot collide with another field, as the old hand-rolled format did.
+// TestEmitKeyQuotesValues checks that a separator inside a value cannot collide with another field,
+// as the old hand-rolled format did.
 func TestEmitKeyQuotesValues(t *testing.T) {
 	a := &core.CompilerOptions{JsxFactory: "x;jff="}
 	b := &core.CompilerOptions{JsxFactory: "x", JsxFragmentFactory: ";jff="}
@@ -97,7 +98,8 @@ func TestEmitApplyCopiesEverySwitch(t *testing.T) {
 	}
 }
 
-// TestTranspileKeyTracksBundlerSwitches checks that bundler-derived per-emit options are in the cache key; otherwise ESM and CJS sharing a cache dir would reuse each other's text.
+// TestTranspileKeyTracksBundlerSwitches checks that bundler-derived per-emit options are in the cache key;
+// otherwise ESM and CJS sharing a cache dir would reuse each other's text.
 func TestTranspileKeyTracksBundlerSwitches(t *testing.T) {
 	base := Transpile{
 		Module:    core.ModuleKindESNext,
@@ -139,7 +141,8 @@ func TestTranspileCompilerOptions(t *testing.T) {
 	}
 }
 
-// TestSyntaxApplySkipsJavaScriptOnlySwitches checks that declaration emit applies Syntax but not JavaScript-only text switches.
+// TestSyntaxApplySkipsJavaScriptOnlySwitches checks that declaration emit applies Syntax,
+// but not the JavaScript-only text switches.
 func TestSyntaxApplySkipsJavaScriptOnlySwitches(t *testing.T) {
 	src := &core.CompilerOptions{
 		JsxFactory:      "h",

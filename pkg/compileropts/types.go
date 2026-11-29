@@ -5,7 +5,9 @@ import (
 	"github.com/startracex/tsgo/pkg/tspath"
 )
 
-// Types holds the tsconfig switches for type checking, inference, and library files; they change diagnostics and declaration types but never emitted JavaScript, so they stay apart from Emit and never fingerprint a cache entry.
+// Types holds the tsconfig switches for type checking, inference, and library files;
+// they change diagnostics and declaration types but never emitted JavaScript,
+// so they stay apart from Emit and never fingerprint a cache entry.
 type Types struct {
 	AllowUnreachableCode               core.Tristate
 	AllowUnusedLabels                  core.Tristate
@@ -64,7 +66,7 @@ func TypesFrom(src *core.CompilerOptions) Types {
 	}
 }
 
-// Apply copies the switches onto dst.
+// Apply writes type-checking switches to dst without touching other options.
 func (o Types) Apply(dst *core.CompilerOptions) {
 	dst.Strict = o.Strict
 	dst.StrictNullChecks = o.StrictNullChecks

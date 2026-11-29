@@ -12,8 +12,8 @@ import (
 )
 
 // resolveConcurrency normalizes Options.Concurrency into a worker count of at least one.
-// Zero asks for one worker per CPU, and a negative value turns parallelism off, which is what a
-// caller debugging a build wants: every stage then runs inline in a fixed order.
+// Zero asks for one worker per CPU, and a negative value turns parallelism off,
+// which is what a caller debugging a build wants: every stage then runs inline in a fixed order.
 func resolveConcurrency(n int) int {
 	switch {
 	case n > 0:
@@ -81,8 +81,9 @@ func (b *bundler) assetUnit(id string) *asset.Unit {
 	return au
 }
 
-// assetText returns the text of a URL asset, which the build shares between every output and page
-// that writes the file. It is empty for a stylesheet, which is rewritten, and for a raw import,
+// assetText returns the text of a URL asset,
+// which the build shares between every output and page that writes the file.
+// It is empty for a stylesheet, which is rewritten, and for a raw import,
 // which is inlined into the module.
 func (b *bundler) assetText(id string) string {
 	u, _ := b.units.Get(id)

@@ -1,6 +1,8 @@
 // Package filepath replaces path/filepath with slash-based paths a vfs.FS understands.
-// Host rules (backslash separators, drive-letter roots) point at the wrong file in a virtual or wasm build, so it delegates to tspath for one rule set on every platform.
-// The API mirrors the path/filepath subset the build uses; slash paths stay in slash form, which os.Open and os.MkdirAll accept on Windows too.
+// Host rules (backslash separators, drive-letter roots) point at the wrong file in a virtual or wasm build,
+// so it delegates to tspath for one rule set on every platform.
+// The API mirrors the path/filepath subset the build uses;
+// slash paths stay in slash form, which os.Open and os.MkdirAll accept on Windows too.
 package filepath
 
 import (
@@ -19,7 +21,8 @@ func ToSlash(path string) string {
 	return tspath.NormalizeSlashes(path)
 }
 
-// FromSlash normalizes separators to slashes; unlike path/filepath it never emits a backslash because vfs paths are slash-separated.
+// FromSlash normalizes separators to slashes;
+// unlike path/filepath it never emits a backslash because vfs paths are slash-separated.
 func FromSlash(path string) string {
 	return tspath.NormalizeSlashes(path)
 }
@@ -111,7 +114,8 @@ func Clean(path string) string {
 	return tspath.NormalizePath(ToSlash(path))
 }
 
-// Native converts a slash path to the host separator; os-bound or returned paths are the only place host layout applies.
+// Native converts a slash path to the host separator;
+// os-bound or returned paths are the only place host layout applies.
 // On wasm there is no backslash, so this is a no-op.
 func Native(path string) string {
 	return filepath.FromSlash(path)

@@ -314,7 +314,6 @@ label: for (const key in bag) {
 	}
 }
 
-// apply runs the rewrite and fails the test on error.
 func apply(t *testing.T, src string, defines map[string]string, drop []string) string {
 	t.Helper()
 	out, _, err := ApplyDefineDrop(src, defines, drop)

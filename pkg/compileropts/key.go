@@ -7,7 +7,8 @@ import (
 	"fmt"
 )
 
-// key fingerprints a projection by hashing its JSON directly, avoiding a buffer and field collisions from hand-rolled separators.
+// key fingerprints a projection by hashing its JSON directly,
+// avoiding a buffer and field collisions from hand-rolled separators.
 func key(v any) string {
 	h := sha256.New()
 	if err := json.MarshalWrite(h, v); err != nil {

@@ -67,7 +67,6 @@ func appendVLQ(dst []byte, n int) []byte {
 	}
 }
 
-// vlq returns the base64 VLQ encoding of n.
 func vlq(n int) string {
 	return string(appendVLQ(nil, n))
 }
@@ -136,8 +135,9 @@ func encodeMappings(points []mapPoint) string {
 	return string(buf)
 }
 
-// encodeMappingsCol encodes segment points. A point with a negative source index is emitted as a
-// one-field segment, which marks generated code with no original position.
+// encodeMappingsCol encodes segment points.
+// A point with a negative source index is emitted as a one-field segment,
+// which marks generated code with no original position.
 func encodeMappingsCol(points []mapPointCol) string {
 	buf := make([]byte, 0, len(points)*6)
 	line := 0
@@ -169,8 +169,9 @@ func encodeMappingsCol(points []mapPointCol) string {
 
 // decodeAllPoints decodes every mapping segment, keeping unmapped segments with source -1.
 func decodeAllPoints(mappings string) []mapPointCol {
-	// A line holds at most one segment per comma plus one, so commas plus lines bounds the
-	// count and keeps the slice from growing, which is most of this function's cost.
+	// A line holds at most one segment per comma plus one,
+	// so commas plus lines bounds the count and keeps the slice from growing,
+	// which is most of this function's cost.
 	points := make([]mapPointCol, 0, strings.Count(mappings, ",")+strings.Count(mappings, ";")+1)
 	genLine, genCol := 0, 0
 	srcIdx, srcLine, srcCol := 0, 0, 0
@@ -203,7 +204,6 @@ func decodeAllPoints(mappings string) []mapPointCol {
 	return points
 }
 
-// hasSegments reports whether any generated line of the map has segments.
 func hasSegments(m *decodedMap) bool {
 	for _, segs := range m.segs {
 		if len(segs) > 0 {

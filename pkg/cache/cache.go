@@ -24,7 +24,8 @@ type Entry struct {
 }
 
 // NewTranspileCache returns a cache under dir, or nil when dir is empty.
-// An injected fs caches in the build tree so a virtual or wasm build caches where it reads; nil uses the OS file system.
+// An injected fs caches in the build tree so a virtual or wasm build caches where it reads;
+// nil uses the OS file system.
 func NewTranspileCache(fs vfs.FS, dir string) *TranspileCache {
 	if dir == "" {
 		return nil
@@ -32,7 +33,7 @@ func NewTranspileCache(fs vfs.FS, dir string) *TranspileCache {
 	return &TranspileCache{dir: dir, fs: fs}
 }
 
-// Get loads a cache entry, decoding as it reads so a large result is not first copied into a byte slice.
+// Get loads a cache entry, decoding while it reads on the OS file system; a nil cache always misses.
 func (c *TranspileCache) Get(key string) (Entry, bool) {
 	if c == nil {
 		return Entry{}, false
@@ -67,7 +68,7 @@ func (c *TranspileCache) Get(key string) (Entry, bool) {
 	return ent, true
 }
 
-// Put stores a cache entry, encoding straight to the file so a large result is not first copied into a byte slice.
+// Put stores a cache entry, encoding straight to the file on the OS file system; a nil cache drops it.
 func (c *TranspileCache) Put(key string, ent Entry) {
 	if c == nil {
 		return

@@ -23,8 +23,9 @@ type htmlPage struct {
 	refs []htmlRef
 	// styles are the <style> bodies, which are CSS the build rewrites in place.
 	styles []htmlStyle
-	// headEnd is where </head> starts, or 0 when the page closes the head implicitly. A stylesheet
-	// the page's scripts imported is linked there, the way Vite appends the tag it injects.
+	// headEnd is where </head> starts, or 0 when the page closes the head implicitly.
+	// A stylesheet the page's scripts imported is linked there,
+	// the way Vite appends the tag it injects.
 	headEnd int
 }
 
@@ -42,7 +43,7 @@ const (
 	refScript refKind = iota
 	// refInline is a <script type="module"> body extracted to a module of its own.
 	refInline
-	// refStyle is a <link rel="stylesheet"> copied to the output.
+	// refStyle is a <link rel="stylesheet"> emitted as its own stylesheet with its URLs rewritten.
 	refStyle
 	// refAsset is any other local URL in a tag the build owns.
 	refAsset
@@ -85,9 +86,9 @@ type htmlEntries struct {
 	inline map[string]string
 }
 
-// HasPageEntries reports whether any entry is an HTML page. A page is a website, so app layout is the
-// only sensible default for it: library layout would emit one file per module and leave the page's
-// script importing its siblings.
+// HasPageEntries reports whether any entry is an HTML page. A page is a website,
+// so app layout is the only sensible default for it:
+// library layout would emit one file per module and leave the page's script importing its siblings.
 func HasPageEntries(entries []string) bool {
 	for _, entry := range entries {
 		if ext := modpath.LowerExt(entry); ext == ".html" || ext == ".htm" {
@@ -242,8 +243,8 @@ func linkRefs(dir string, tag htmlTag) []htmlRef {
 	}}
 }
 
-// assetAttrs lists the tags and attributes that point at a file the build emits, matching the set
-// Vite rewrites so a copied page keeps working once the assets are hashed.
+// assetAttrs lists the tags and attributes that point at a file the build emits,
+// matching the set Vite rewrites so a copied page keeps working once the assets are hashed.
 var assetAttrs = map[string][]string{
 	"img":    {"src", "srcset"},
 	"source": {"src", "srcset"},
@@ -328,8 +329,7 @@ func htmlSourcePath(dir, ref string) string {
 	return filepath.Clean(filepath.Join(dir, filepath.FromSlash(ref)))
 }
 
-// externalReference reports a URL the build must not touch: a fragment, another origin, a data URL,
-// or a public path.
+// externalReference reports a URL the build must not touch: a fragment, another origin, a data URL, or a public path.
 func externalReference(ref string) bool {
 	if ref == "" || strings.HasPrefix(ref, "#") || strings.HasPrefix(ref, "/") {
 		return true
@@ -447,8 +447,9 @@ func (w *pageWriter) pageEdits(page *htmlPage, dir string) ([]sourcemap.Edit, er
 	return edits, nil
 }
 
-// styleEdits rewrites each <style> body: a local @import is inlined and every URL the build owns is
-// pointed at its emitted copy, so an inline block keeps working after the page moves.
+// styleEdits rewrites each <style> body:
+// a local @import is inlined and every URL the build owns is pointed at its emitted copy,
+// so an inline block keeps working after the page moves.
 func (w *pageWriter) styleEdits(page *htmlPage, dir string, edits *[]sourcemap.Edit) error {
 	for _, block := range page.styles {
 		// The page writer emits the files itself, since it runs after the asset pass.
@@ -471,8 +472,9 @@ func (w *pageWriter) entryCSS(id string) string {
 	return w.b.entryCSS[w.b.outputRoot()][id]
 }
 
-// linkEdits puts the stylesheet links before </head>. A page that closes its head on a line of its own
-// keeps that layout, and a page written on one line gets the tags straight before the close tag.
+// linkEdits puts the stylesheet links before </head>.
+// A page that closes its head on a line of its own keeps that layout,
+// and a page written on one line gets the tags straight before the close tag.
 func linkEdits(page *htmlPage, urls []string) []sourcemap.Edit {
 	if len(urls) == 0 || page.headEnd <= 0 {
 		return nil
@@ -508,8 +510,8 @@ func (w *pageWriter) asset(abs string, kind asset.Kind) (string, error) {
 	return out, nil
 }
 
-// load returns one asset through the graph, so a file both a module and a page reference is read
-// once and emitted under one name.
+// load returns one asset through the graph,
+// so a file both a module and a page reference is read once and emitted under one name.
 func (w *pageWriter) load(abs string, kind asset.Kind) (*asset.Unit, error) {
 	if err := w.b.loadAsset(abs, kind); err != nil {
 		return nil, err
@@ -520,8 +522,8 @@ func (w *pageWriter) load(abs string, kind asset.Kind) (*asset.Unit, error) {
 	return nil, fmt.Errorf("%s: asset was not loaded", abs)
 }
 
-// style writes a stylesheet the page links, rewriting its URLs for its own output location and
-// emitting the files those URLs name.
+// style writes a stylesheet the page links,
+// rewriting its URLs for its own output location and emitting the files those URLs name.
 func (w *pageWriter) style(abs string) (string, error) {
 	unit, err := w.load(abs, asset.CSS)
 	if err != nil {

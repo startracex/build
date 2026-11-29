@@ -2,7 +2,8 @@ package compileropts
 
 import "github.com/startracex/tsgo/pkg/core"
 
-// Transpile holds the compiler options for one transpile; the same value produces both the compiler options and the cache key, so the key cannot omit an output-shaping option.
+// Transpile holds the compiler options for one transpile;
+// the same value produces both the compiler options and the cache key, so the key cannot omit an output-shaping option.
 type Transpile struct {
 	Module    core.ModuleKind   `json:"module"`
 	Target    core.ScriptTarget `json:"target"`

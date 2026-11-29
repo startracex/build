@@ -6,8 +6,9 @@ import (
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
-// scanObjectProps scans the properties of an object-literal binding that survive: used ones and
-// ones that cannot be pruned. Pruned properties are never read, so their initializers are skipped.
+// scanObjectProps scans the properties of an object-literal binding that survive:
+// used ones and ones that cannot be pruned. Pruned properties are never read,
+// so their initializers are skipped.
 func (m *esModule) scanObjectProps(mods map[string]*esModule, loc *esLocal) error {
 	if loc == nil || loc.stmt == nil || loc.escapes {
 		return m.scanNode(mods, loc.stmt)
@@ -55,8 +56,8 @@ func objectInitOfLocal(loc *esLocal) *ast.Node {
 	return nil
 }
 
-// objectPropKey returns the static property name of an object literal element, or "" when the name
-// is computed or the element is a spread.
+// objectPropKey returns the static property name of an object literal element,
+// or "" when the name is computed or the element is a spread.
 func objectPropKey(prop *ast.Node) string {
 	switch prop.Kind {
 	case ast.KindPropertyAssignment:
@@ -103,7 +104,8 @@ func objectPropPrunable(src string, prop *ast.Node) bool {
 	}
 }
 
-// objectUsedProps returns properties that must stay: those callers read plus those its methods read via `this`, which keeps a prop alive even when no caller names it.
+// objectUsedProps returns properties that must stay:
+// those callers read plus those its methods read via `this`, which keeps a prop alive even when no caller names it.
 func objectUsedProps(init *ast.Node, props map[string]bool) map[string]bool {
 	extra := objectThisProps(init)
 	if len(extra) == 0 {
@@ -180,10 +182,8 @@ func (m *esModule) objectPropStripEdits(stmt *ast.Node) []sourcemap.Edit {
 			end := prop.End()
 			// Drop trailing comma after previous prop or leading comma before next.
 			if i+1 < len(nodes) {
-				// include whitespace/comma up to next prop
 				end = nodes[i+1].Pos()
 			} else if i > 0 {
-				// include comma after previous prop
 				prevEnd := nodes[i-1].End()
 				start = prevEnd
 			}

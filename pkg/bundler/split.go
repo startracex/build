@@ -16,7 +16,8 @@ import (
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
-// emitSplit builds entry bundles plus shared/dynamic chunks; import() targets stay lazy and multi-entry modules are shared.
+// emitSplit builds entry bundles plus shared/dynamic chunks;
+// import() targets stay lazy and multi-entry modules are shared.
 func (b *emitter) emitSplit(entries []string) (*Result, error) {
 	graph := b.staticDeps()
 	asyncEdges := b.dynamicImportEdges()
@@ -162,11 +163,11 @@ func (b *emitter) emitSplit(entries []string) (*Result, error) {
 		plans = append(plans, chunkPlan{rel: chunkRel, entryID: root, manifestKey: root})
 	}
 
-	// Every chunk is its own file, and what one chunk contains was settled above, so the links run on
-	// bounded workers. The plan order still decides the file order, whichever worker finishes first.
-	//
-	// The link input is rendered once here, before any worker starts: it is the one memo the workers
-	// share, and filling it on first use would let two of them write it at the same time.
+	// Every chunk is its own file, and what one chunk contains was settled above,
+	// so the links run on bounded workers. The plan order still decides the file order,
+	// whichever worker finishes first. The link input is rendered once here, before any worker starts:
+	// it is the one memo the workers share,
+	// and filling it on first use would let two of them write it at the same time.
 	b.linkInput()
 	chunkJS, err := b.linkPlans(plans)
 	if err != nil {
@@ -186,7 +187,8 @@ func (b *emitter) emitSplit(entries []string) (*Result, error) {
 		if r, err := filepath.Rel(rootDir, modpath.JavascriptOutputAbs(e)); err == nil {
 			rel = filepath.ToSlash(r)
 		}
-		// Chunk imports resolve from the entry's output directory, which a name pattern can move; hashing changes only the file name.
+		// Chunk imports resolve from the entry's output directory, which a name pattern can move;
+		// hashing changes only the file name.
 		entryRel, fullPath := b.renderedEntryRel(rel, b.output.Format, "")
 		entryDir := filepath.Dir(entryRel)
 		if fullPath {
@@ -379,8 +381,9 @@ func entryRelPath(rootDir, abs string) string {
 	return modpath.BaseStem(p)
 }
 
-// linkChunk links one chunk in the output's own format, which is what the entry that imports it
-// expects; the chunk file itself is written without a wrapper.
+// linkChunk links one chunk in the output's own format,
+// which is what the entry that imports it expects;
+// the chunk file itself is written without a wrapper.
 func (b *emitter) linkChunk(entryID, chunkRel string, preserve []string) (string, error) {
 	// A chunk file carries no source map of its own, so the per-module maps are dropped here.
 	js, _, err := b.linkModules(linkContext{format: b.output.Format, chunk: chunkRel}, entryID, preserve)
@@ -390,8 +393,8 @@ func (b *emitter) linkChunk(entryID, chunkRel string, preserve []string) (string
 	return wrap.WrapFormat(js, string(FormatESM), ""), nil
 }
 
-// staticDeps maps each module to the modules it imports. The graph is resolved once per build, since
-// chunking and CSS both ask for it, and both are read-only afterwards.
+// staticDeps maps each module to the modules it imports. The graph is resolved once per build,
+// since chunking and CSS both ask for it, and both are read-only afterwards.
 func (b *emitter) staticDeps() map[string][]string {
 	return b.graph.deps()
 }
@@ -401,8 +404,9 @@ func (b *emitter) dynamicImportEdges() map[string]map[string]bool {
 	return b.graph.asyncEdges()
 }
 
-// collectStaticDeps resolves every module's imports once. Parsing and resolving are independent per
-// module, so a concurrent build spreads them over workers.
+// collectStaticDeps resolves every module's imports once.
+// Parsing and resolving are independent per module,
+// so a concurrent build spreads them over workers.
 func (b *bundler) collectStaticDeps() map[string][]string {
 	ids := b.unitIDs()
 	out := make(map[string][]string, len(ids))

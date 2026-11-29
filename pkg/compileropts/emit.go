@@ -2,7 +2,8 @@ package compileropts
 
 import "github.com/startracex/tsgo/pkg/core"
 
-// Syntax holds the tsconfig switches that shape both transpiled JavaScript and declaration output: decorators, JSX, and module syntax.
+// Syntax holds the tsconfig switches that shape both transpiled JavaScript and declaration output:
+// decorators, JSX, and module syntax.
 type Syntax struct {
 	ExperimentalDecorators  core.Tristate `json:"experimentalDecorators"`
 	EmitDecoratorMetadata   core.Tristate `json:"emitDecoratorMetadata"`
@@ -33,7 +34,7 @@ func SyntaxFrom(src *core.CompilerOptions) Syntax {
 	}
 }
 
-// Apply copies the switches onto dst.
+// Apply writes syntax switches to dst without touching other options.
 func (o Syntax) Apply(dst *core.CompilerOptions) {
 	dst.ExperimentalDecorators = o.ExperimentalDecorators
 	dst.EmitDecoratorMetadata = o.EmitDecoratorMetadata
@@ -46,7 +47,8 @@ func (o Syntax) Apply(dst *core.CompilerOptions) {
 	dst.ReactNamespace = o.ReactNamespace
 }
 
-// JavaScript holds the switches that only change JavaScript text; a declaration carries no implementation, so these never reach declaration emit.
+// JavaScript holds the switches that only change JavaScript text;
+// a declaration carries no implementation, so these never reach declaration emit.
 type JavaScript struct {
 	IsolatedModules core.Tristate    `json:"isolatedModules"`
 	ImportHelpers   core.Tristate    `json:"importHelpers"`
@@ -91,7 +93,7 @@ func EmitFrom(src *core.CompilerOptions) Emit {
 	return Emit{Syntax: SyntaxFrom(src), JavaScript: JavaScriptFrom(src)}
 }
 
-// Apply copies the switches onto dst.
+// Apply writes emit switches to dst without touching other options.
 func (o Emit) Apply(dst *core.CompilerOptions) {
 	o.Syntax.Apply(dst)
 	o.JavaScript.Apply(dst)

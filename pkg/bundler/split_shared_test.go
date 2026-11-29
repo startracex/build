@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// TestSharedChunkKeepsSideEffectImports guards an import with no bindings whose module moves into a
-// shared chunk: the entry must load the chunk, not the specifier its source wrote.
+// TestSharedChunkKeepsSideEffectImports guards an import with no bindings whose module moves into a shared chunk:
+// the entry must load the chunk, not the specifier its source wrote.
 func TestSharedChunkKeepsSideEffectImports(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "a.js"), "import \"./side.js\";\nexport const a = 1;\n")

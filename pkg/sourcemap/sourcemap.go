@@ -11,7 +11,8 @@ import (
 	"github.com/startracex/tsgo/pkg/vfs"
 )
 
-// marshalMap encodes a map with the v1 encoder's settings: sorted keys, escaped HTML/JS chars, and invalid UTF-8 replaced with U+FFFD.
+// marshalMap encodes a map with the v1 encoder's settings:
+// sorted keys, escaped HTML/JS chars, and invalid UTF-8 replaced with U+FFFD.
 // Matching that escaping keeps output byte-stable since maps embed file contents.
 func marshalMap(v any) ([]byte, error) {
 	return json.Marshal(v,
@@ -22,7 +23,8 @@ func marshalMap(v any) ([]byte, error) {
 	)
 }
 
-// AppSourceMap builds a line-level map from linker source comments, reading marked sources through fs to fill sourcesContent.
+// AppSourceMap builds a line-level map from linker source comments,
+// reading marked sources through fs to fill sourcesContent.
 // A nil fs reads the OS file system.
 func AppSourceMap(fs vfs.FS, js, file string) *Map {
 	var sources []string
@@ -139,7 +141,8 @@ func RetargetSourceMap(m *Map, fileName, sourceName, sourceContent, outputDir, s
 	return withFields(m, func(fields map[string]any) {
 		fields["file"] = fileName
 		fields["sourceRoot"] = ""
-		// Lists are written as []any, the shape decoding produces, so a later field edit (RelativizeSourceMap) finds them with the same type assertion.
+		// Lists are written as []any, the shape decoding produces,
+		// so a later field edit (RelativizeSourceMap) finds them with the same type assertion.
 		fields["sources"] = []any{name}
 		fields["sourcesContent"] = []any{sourceContent}
 	})
@@ -186,8 +189,7 @@ func RelativizeSourceMap(m *Map, fileName, outputDir, sourceBase string) *Map {
 		if sources == nil {
 			return
 		}
-		// The decoded list is shared with the map this one was copied from, so it is copied
-		// before being rewritten.
+		// The decoded list is shared with the map this one was copied from, so it is copied before being rewritten.
 		rewritten := make([]any, len(sources))
 		copy(rewritten, sources)
 		for i, source := range rewritten {

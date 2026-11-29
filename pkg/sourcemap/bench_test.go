@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// benchModules builds n module maps that resemble a linked bundle: each module has a
-// short map over a source of a few hundred bytes.
+// benchModules builds n module maps that resemble a linked bundle:
+// each module has a short map over a source of a few hundred bytes.
 func benchModules(n int) (js string, mods []ModuleMap) {
 	var b strings.Builder
 	mods = make([]ModuleMap, 0, n)
@@ -64,8 +64,7 @@ func BenchmarkTransformChain(b *testing.B) {
 	}
 }
 
-// BenchmarkRemapBigFile measures one minify pass over a large file: the whole-file copy is what
-// RemapEdits used to build for every pass.
+// BenchmarkRemapBigFile measures the whole-file copy cost of remapping one large minified file.
 func BenchmarkRemapBigFile(b *testing.B) {
 	var src strings.Builder
 	var mappings strings.Builder

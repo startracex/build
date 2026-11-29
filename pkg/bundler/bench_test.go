@@ -47,8 +47,8 @@ func writeModuleGraph(tb testing.TB, dir string, n int) string {
 	return entry
 }
 
-// writeSplitGraph writes n modules plus entries that each re-export a slice of them, so a split build
-// links one file per entry and walks the same modules again for each file.
+// writeSplitGraph writes n modules plus entries that each re-export a slice of them,
+// so a split build links one file per entry and walks the same modules again for each file.
 func writeSplitGraph(tb testing.TB, dir string, n, entries int) []string {
 	tb.Helper()
 	write := func(path, body string) {
@@ -108,8 +108,7 @@ func BenchmarkSplitBuild(b *testing.B) {
 	}
 }
 
-// BenchmarkGenerateSequential measures a build that runs every stage inline, as the baseline for the
-// worker count.
+// BenchmarkGenerateSequential measures a build that runs every stage inline, as the baseline for the worker count.
 func BenchmarkGenerateSequential(b *testing.B) { benchmarkGenerate(b, 1) }
 
 // BenchmarkGenerateConcurrent measures the same build spread over workers.

@@ -61,15 +61,11 @@ func ContentHash(data string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// FileNameParts holds the values a filename pattern can interpolate:
-//
-//	[name]     base name without extension
-//	[path]     source-relative path without extension
-//	[ext]      extension without the leading dot
-//	[type]     file kind: entry, chunk, or asset
-//	[format]   output format (esm, cjs, iife, umd)
-//	[hash]     content digest, truncated to DefaultHashLength
-//	[hash:N]   content digest truncated to N characters
+// FileNameParts holds the values a filename pattern can interpolate: [name] is the base name without extension;
+// [path] is the source-relative path without extension; [ext] is the extension without the leading dot;
+// [type] is the file kind, one of entry, chunk, or asset; [format] is the output format;
+// [hash] is the content digest, truncated to DefaultHashLength;
+// [hash:N] is the same digest truncated to N characters.
 type FileNameParts struct {
 	Name   string
 	Path   string
@@ -79,7 +75,9 @@ type FileNameParts struct {
 	Hash   string
 }
 
-// RenderFileName expands placeholders; an unset one becomes empty so optional parts work, and an empty Hash is derived from the rendered text to keep [hash] deterministic.
+// RenderFileName expands placeholders;
+// an unset one becomes empty so optional parts work,
+// and an empty Hash is derived from the rendered text to keep [hash] deterministic.
 func RenderFileName(pattern string, parts FileNameParts) string {
 	rendered := strings.NewReplacer(
 		"[name]", parts.Name,
@@ -107,12 +105,13 @@ func RenderFileName(pattern string, parts FileNameParts) string {
 	})
 }
 
-// RenderEntryFileName expands [name], [path], [format], [hash], and [hash:N]; it is RenderFileName without the [ext] inputs, for callers that only name entry files.
+// RenderEntryFileName expands the placeholders an entry name can use: [name], [path], [format],
+// [hash], and [hash:N]. [ext] and [type] are left empty.
 func RenderEntryFileName(pattern, name, path, format, hash string) string {
 	return RenderFileName(pattern, FileNameParts{Name: name, Path: path, Format: format, Hash: hash})
 }
 
-// ValidateOutputPaths checks out-file/out-dir constraints for one emit target.
+// ValidateOutputPaths rejects an emit target that sets both outFile and outDir.
 func ValidateOutputPaths(outFile, outDir string) error {
 	if outFile != "" && outDir != "" {
 		return fmt.Errorf("outfile and outdir cannot both be set on one output")

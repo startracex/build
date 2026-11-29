@@ -12,7 +12,8 @@ import (
 // It is split into pre-mappings text, mappings, and post-mappings text.
 // Transforms only replace mappings, avoiding copying/re-encoding the usually large sourcesContent.
 // text holds the full document for rare maps where mappings cannot be isolated.
-// When fields other than mappings are edited, the decoded top object is cached, so chained edits decode/encode only once instead of per edit.
+// When fields other than mappings are edited, the decoded top object is cached,
+// so chained edits decode/encode only once instead of per edit.
 type Map struct {
 	text     string
 	head     string
@@ -52,8 +53,8 @@ func newMap(text string) *Map {
 	return m
 }
 
-// splitMappings records where the top-level mappings value sits, so transforms can
-// splice it instead of re-encoding the document.
+// splitMappings records where the top-level mappings value sits,
+// so transforms can splice it instead of re-encoding the document.
 func (m *Map) splitMappings() {
 	start, end, ok := mappingsSpan(m.text)
 	if !ok {
@@ -100,7 +101,8 @@ func (m *Map) decode(fallback string) *decodedMap {
 	return m.decoded
 }
 
-// withFields applies fn to a mutable copy of the top-level object. The receiver is never modified, so a map shared by several outputs stays reusable.
+// withFields applies fn to a mutable copy of the top-level object.
+// The receiver is never modified, so a map shared by several outputs stays reusable.
 func withFields(m *Map, fn func(map[string]any)) *Map {
 	fields, ok := m.fieldCopy()
 	if !ok {
@@ -110,7 +112,8 @@ func withFields(m *Map, fn func(map[string]any)) *Map {
 	return &Map{fields: fields}
 }
 
-// fieldCopy returns an independent copy of the top-level object, reusing an already decoded one so a chain of edits pays for a single decode.
+// fieldCopy returns an independent copy of the top-level object,
+// reusing an already decoded one so a chain of edits pays for a single decode.
 func (m *Map) fieldCopy() (map[string]any, bool) {
 	if m.fields != nil {
 		return cloneFields(m.fields), true

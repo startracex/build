@@ -8,11 +8,9 @@ import (
 
 // loosenConsts rewrites a const declaration to let when nothing ever assigns it.
 // The shorter keyword saves two bytes, and let has the same temporal dead zone,
-// so the only guarantee dropped is the one that would throw on a reassignment
-// this file never performs.
-//
-// A module-scope declaration keeps const, matching oxc-minify: it is the shape
-// the module publishes, and reading the emitted file should still show it.
+// so the only guarantee dropped is the one that would throw on a reassignment this file never performs.
+// A module-scope declaration keeps const, matching oxc-minify:
+// it is the shape the module publishes, and reading the emitted file should still show it.
 func loosenConsts(src string) ([]sourcemap.Edit, error) {
 	file, err := parse(src)
 	if err != nil {
@@ -24,8 +22,8 @@ func loosenConsts(src string) ([]sourcemap.Edit, error) {
 	}
 	a.resolve()
 
-	// One written binding keeps its whole declaration list on const, because the
-	// keyword belongs to the list and not to the binding.
+	// One written binding keeps its whole declaration list on const,
+	// because the keyword belongs to the list and not to the binding.
 	loosable := map[*ast.Node]bool{}
 	var order []*ast.Node
 	for _, b := range a.bindings {

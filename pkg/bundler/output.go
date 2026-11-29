@@ -74,8 +74,9 @@ const (
 	webAssetFileNames = "assets/[name]-[hash].[ext]"
 )
 
-// applyWebDefaults fills the name patterns a page-anchored app build leaves unset. A page makes the
-// build a website, so its output follows the layout Vite users expect; an explicit pattern still wins,
+// applyWebDefaults fills the name patterns a page-anchored app build leaves unset.
+// A page makes the build a website, so its output follows the layout Vite users expect;
+// an explicit pattern still wins,
 // and library output keeps its per-module paths because a library's file names are part of its interface.
 func applyWebDefaults(outs []OutputOptions, mode Mode, hasPages bool) {
 	if !hasPages || mode != ModeApp {

@@ -59,8 +59,9 @@ func TestHTMLScannerSpans(t *testing.T) {
 	}
 }
 
-// TestHTMLTokenizerTilesSource checks the invariant the offsets rest on: every byte of the page
-// belongs to exactly one token's Raw, so adding up its length yields real offsets.
+// TestHTMLTokenizerTilesSource checks the invariant the offsets rest on:
+// every byte of the page belongs to exactly one token's Raw,
+// so adding up its length yields real offsets.
 func TestHTMLTokenizerTilesSource(t *testing.T) {
 	src := "<!doctype html>\n<!-- c --><div title=\"a > b\" data-x=plain hidden>" +
 		"<script>if (a < b) { c() }</script><textarea>&lt;x&gt;</textarea>" +
@@ -79,8 +80,8 @@ func TestHTMLTokenizerTilesSource(t *testing.T) {
 	}
 }
 
-// TestHTMLScannerUnescapesAttributeValues keeps the two views apart: the value resolves as the
-// browser sees it, while the range still points at the bytes as written.
+// TestHTMLScannerUnescapesAttributeValues keeps the two views apart:
+// the value resolves as the browser sees it, while the range still points at the bytes as written.
 func TestHTMLScannerUnescapesAttributeValues(t *testing.T) {
 	src := `<img src="./a&amp;b.png">`
 	scan := newHTMLScanner(src)

@@ -23,8 +23,9 @@ func (c linkChunks) ChunkPath(moduleID string) (rel string, ok bool) {
 	return rel, ok && rel != ""
 }
 
-// linkInput returns what one Link call consumes: every module as this output renders it. A split
-// build links one file per chunk, so the text is rendered once per output rather than once per link.
+// linkInput returns what one Link call consumes: every module as this output renders it.
+// A split build links one file per chunk,
+// so the text is rendered once per output rather than once per link.
 func (e *emitter) linkInput() map[string]link.Module {
 	if e.mods != nil {
 		return e.mods
@@ -37,9 +38,10 @@ func (e *emitter) linkInput() map[string]link.Module {
 	return mods
 }
 
-// linkModules emits one file from the graph. lc carries the format and the chunk path, so the caller
-// chooses them per call instead of the emitter holding them between calls. The per-module maps come
-// back with the text rather than landing on the emitter, so two chunks can be linked at once.
+// linkModules emits one file from the graph. lc carries the format and the chunk path,
+// so the caller chooses them per call instead of the emitter holding them between calls.
+// The per-module maps come back with the text rather than landing on the emitter,
+// so two chunks can be linked at once.
 func (e *emitter) linkModules(lc linkContext, entryID string, preserve []string) (string, map[string]*sourcemap.Map, error) {
 	res, err := link.Link(e.linkInput(), entryID, link.Options{
 		Format:          string(lc.format),

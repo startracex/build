@@ -197,8 +197,8 @@ func (m *esModule) declareStmt(stmt *ast.Node) error {
 	return nil
 }
 
-// declareAnonymousDefault records `export default function(){}` / `export default class{}`. The
-// declaration has no name to bind, so the linker names it after the default export.
+// declareAnonymousDefault records `export default function(){}` / `export default class{}`.
+// The declaration has no name to bind, so the linker names it after the default export.
 func (m *esModule) declareAnonymousDefault(stmt *ast.Node) {
 	if !ast.HasSyntacticModifier(stmt, ast.ModifierFlagsExport) ||
 		!ast.HasSyntacticModifier(stmt, ast.ModifierFlagsDefault) {
@@ -266,8 +266,9 @@ func (m *esModule) declareImport(stmt *ast.Node) error {
 	}
 	if decl.ImportClause == nil {
 		if external {
-			// A bare import still runs for its side effects. When the target sits in another chunk the
-			// page has to load that chunk, not the package name the source wrote.
+			// A bare import still runs for its side effects.
+			// When the target sits in another chunk the page has to load that chunk,
+			// not the package name the source wrote.
 			useSpec := spec
 			if chunkExt != "" {
 				useSpec = chunkExt
@@ -447,8 +448,8 @@ func (m *esModule) declareExport(stmt *ast.Node) error {
 	return nil
 }
 
-// noteExportedLocal makes an import backing an exported local binding live, including the namespace
-// object an `import * as ns` needs when the export is the only reader.
+// noteExportedLocal makes an import backing an exported local binding live,
+// including the namespace object an `import * as ns` needs when the export is the only reader.
 func (m *esModule) noteExportedLocal(name string) {
 	imp := m.imports[name]
 	if imp == nil {
@@ -488,7 +489,7 @@ type expTarget struct {
 }
 
 func markLive(mods map[string]*esModule, entry *esModule) error {
-	// instantiate walks side-effect imports (import "./x.js") and scans their impure statements; the old code only scanned the entry.
+	// instantiate walks side-effect imports (import "./x.js") so their impure statements stay live.
 	if err := entry.instantiate(mods); err != nil {
 		return err
 	}
@@ -590,8 +591,8 @@ func markLocal(mods map[string]*esModule, m *esModule, name string) error {
 }
 
 func markLocalProps(mods map[string]*esModule, m *esModule, name string, props map[string]bool, escapes bool) error {
-	// A namespace import's local stands for the module namespace object: everything exported by the
-	// dependency must stay live, and the object itself must be rendered.
+	// A namespace import's local stands for the module namespace object:
+	// everything exported by the dependency must stay live, and the object itself must be rendered.
 	if imp, ok := m.imports[name]; ok && imp.namespace && m.locals[name] == nil {
 		imp.escapes = true
 		return m.markImport(mods, imp, "*")
@@ -1500,7 +1501,10 @@ func importLive(m *esModule, imp *esImport) bool {
 	if imp.namespace {
 		return false
 	}
-	// A named/default import is live when its local name was referenced from live code, normally recorded by markImport on the dependency export. External imports have no dependency module and markImport records nothing for them, so usage is recorded directly on the import; external namespaces are live via props/escapes.
+	// A named/default import is live when its local name was referenced from live code,
+	// normally recorded by markImport on the dependency export.
+	// External imports have no dependency module and markImport records nothing for them,
+	// so usage is recorded directly on the import; external namespaces are live via props/escapes.
 	return imp.used
 }
 
@@ -1650,8 +1654,8 @@ func renderLinked(mods map[string]*esModule, order []string, entry *esModule, fo
 	return b.String()
 }
 
-// preserveExports adds the public exports of the modules a chunk preserves, so importers of the
-// chunk can reach bindings that belong to a non-root shared module.
+// preserveExports adds the public exports of the modules a chunk preserves,
+// so importers of the chunk can reach bindings that belong to a non-root shared module.
 func preserveExports(mods map[string]*esModule, entry *esModule, preserve []string, named []string, def string) ([]string, string) {
 	if len(preserve) == 0 {
 		return named, def
@@ -1819,7 +1823,8 @@ func topoModules(mods map[string]*esModule, entry *esModule, preserve []string) 
 	return out
 }
 
-// needsStatementEnd reports whether prev needs a semicolon so next, starting with an expression-continuing token, stays separate.
+// needsStatementEnd reports whether prev needs a semicolon so next,
+// starting with an expression-continuing token, stays separate.
 func needsStatementEnd(prev, next string) bool {
 	trimmed := strings.TrimRight(prev, " \t\r\n")
 	if trimmed == "" || strings.HasSuffix(trimmed, ";") {
@@ -2221,7 +2226,8 @@ func (m *esModule) statementEdits(mods map[string]*esModule, stmt *ast.Node) []s
 	return edits
 }
 
-// keptLocal reports whether loc's declaration stays despite no references; a side-effect initializer is kept, so its name must stay bundle-unique.
+// keptLocal reports whether loc's declaration stays despite no references;
+// a side-effect initializer is kept, so its name must stay bundle-unique.
 func (m *esModule) keptLocal(loc *esLocal) bool {
 	if loc == nil || loc.stmt == nil {
 		return false
@@ -2429,8 +2435,8 @@ func skipSpaces(s string, i int) int {
 	return i
 }
 
-// anonymousDeclNamePos returns the offset after the function/class keyword where a missing
-// declaration name belongs, skipping async and a generator star.
+// anonymousDeclNamePos returns the offset after the function/class keyword where a missing declaration name belongs,
+// skipping async and a generator star.
 func anonymousDeclNamePos(src string, from, limit int) (int, bool) {
 	if from < 0 || limit > len(src) || from >= limit {
 		return 0, false

@@ -16,7 +16,8 @@ func bundleDir(t *testing.T, dir, entry string) string {
 	return code
 }
 
-// TestAppBundleKeepsDefaultParameterReferences guards a default value reading a module binding that was wrongly dropped.
+// TestAppBundleKeepsDefaultParameterReferences guards a default parameter that reads a module binding,
+// which the linker wrongly dropped.
 func TestAppBundleKeepsDefaultParameterReferences(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.js"), `import { out } from "./main.js";

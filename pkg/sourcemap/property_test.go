@@ -8,7 +8,8 @@ import (
 	"unicode/utf8"
 )
 
-// TestEncodeDecodeRoundTrip pins the codec on arbitrary point sets: every field, including the one-field segments that mark generated-only code, must survive an encode/decode cycle.
+// TestEncodeDecodeRoundTrip pins the codec on arbitrary point sets:
+// every field, including the one-field segments that mark generated-only code, must survive an encode/decode cycle.
 func TestEncodeDecodeRoundTrip(t *testing.T) {
 	rng := rand.New(rand.NewPCG(11, 22))
 	for iter := range 500 {

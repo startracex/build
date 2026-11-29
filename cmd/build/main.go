@@ -72,8 +72,9 @@ func run(args []string, stderr, stdout io.Writer) error {
 }
 
 // hoistFlags moves options ahead of the entries. The CLI stops reading options at the first entry,
-// so "build index.html --out-dir dist" would otherwise take --out-dir for another entry. Options keep
-// their order among themselves, and so do entries, which is what repeatable output paths rely on.
+// so "build index.html --out-dir dist" would otherwise take --out-dir for another entry.
+// Options keep their order among themselves, and so do entries,
+// which is what repeatable output paths rely on.
 func hoistFlags(flags []cli.Flag, args []string) []string {
 	valued := map[string]bool{}
 	for _, flag := range flags {
@@ -107,8 +108,8 @@ func hoistFlags(flags []cli.Flag, args []string) []string {
 	return append(options, entries...)
 }
 
-// optionName returns the name an option token refers to, and whether the token already carries its
-// value as in "--out-dir=dist".
+// optionName returns the name an option token refers to,
+// and whether the token already carries its value as in "--out-dir=dist".
 func optionName(arg string) (string, bool) {
 	name := strings.TrimLeft(arg, "-")
 	if before, _, ok := strings.Cut(name, "="); ok {

@@ -66,8 +66,8 @@ func TestRefsFindsImports(t *testing.T) {
 	}
 }
 
-// TestRefsSkipsWhatItCannotRewrite checks that a value needing escape handling is left alone rather
-// than rewritten into something the browser reads differently.
+// TestRefsSkipsWhatItCannotRewrite checks that a value needing escape handling is left alone,
+// rather than rewritten into something the browser reads differently.
 func TestRefsSkipsWhatItCannotRewrite(t *testing.T) {
 	src := `.a { background: url(a\ b.png); }
 .b { content: "not-a-url.png"; }

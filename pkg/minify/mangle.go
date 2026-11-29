@@ -31,8 +31,8 @@ var reserved = map[string]bool{
 	"Infinity":  true,
 }
 
-// assign gives the most used bindings the shortest names, reusing a name only in
-// a scope that cannot see the binding that already holds it.
+// assign gives the most used bindings the shortest names,
+// reusing a name only in a scope that cannot see the binding that already holds it.
 func (a *analyzer) assign(topLevel bool) {
 	used := map[string]bool{}
 	for name := range reserved {
@@ -136,7 +136,7 @@ func rename(src string, occ occurrence, b *binding) (sourcemap.Edit, bool) {
 const firstNameChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_"
 const restNameChars = firstNameChars + "0123456789"
 
-// shortName is the base54 sequence: a..z A..Z $ _, then aa, ba, ..., a0, ...
+// shortName is the base54 sequence: a..z A..Z $ _, then aa, ab, ..., a9, ba, ...
 func shortName(index int) string {
 	if index < len(firstNameChars) {
 		return firstNameChars[index : index+1]

@@ -13,6 +13,8 @@ import (
 	"github.com/startracex/wangpkg/pkg/pathutil"
 )
 
+// IsPureDecl reports whether dropping a declaration would change nothing at run time: a function,
+// a class whose heritage and static initializers are pure, or variables with pure initializers.
 func IsPureDecl(src string, stmt *ast.Node) bool {
 	// A decorator runs when the declaration is evaluated, in either syntax, so it cannot be dropped.
 	if ast.HasDecorators(stmt) {
@@ -89,6 +91,8 @@ func isPureClass(src string, stmt *ast.Node) bool {
 	return true
 }
 
+// IsPureExpr reports whether evaluating n has no observable effect.
+// A call counts as pure only with a PURE annotation, or a known Object.* callee whose arguments are all pure.
 func IsPureExpr(src string, n *ast.Node) bool {
 	if n == nil {
 		return true
@@ -223,7 +227,8 @@ func pureCallArgs(src string, n *ast.Node) bool {
 	}
 }
 
-// hasPureAnnotation reports whether a PURE annotation is leading trivia at pos, or just before the token if Pos skips trivia.
+// hasPureAnnotation reports whether a PURE annotation is leading trivia at pos,
+// or just before the token if Pos skips trivia.
 func hasPureAnnotation(src string, pos int) bool {
 	if pos < 0 || pos > len(src) {
 		return false
@@ -267,18 +272,19 @@ func commentHasPure(s string) bool {
 	return strings.Contains(s, "#__PURE__") || strings.Contains(s, "@__PURE__")
 }
 
-// SideEffectsField is the nearest package.json at or above a directory that settles side-effect
-// pruning. The walk stops at the first package.json it finds, whether or not that file carries the
-// field, so a false Found still means the directory tree is decided.
+// SideEffectsField is the nearest package.json at or above a directory that settles side-effect pruning.
+// The walk stops at the first package.json it finds, whether or not that file carries the field,
+// so a false Found still means the directory tree is decided.
 type SideEffectsField struct {
 	PkgDir string
-	Value  any
-	Found  bool
+	// Value is the raw "sideEffects" value: a bool or a list of path patterns.
+	Value any
+	Found bool
 }
 
-// FindSideEffectsField reads the nearest package.json at or above dir. A nil fs reads the OS file
-// system. The result depends only on the directory tree, so a caller that asks about many files in
-// one tree can keep it.
+// FindSideEffectsField reads the nearest package.json at or above dir.
+// A nil fs reads the OS file system. The result depends only on the directory tree,
+// so a caller that asks about many files in one tree can keep it.
 func FindSideEffectsField(fs vfs.FS, dir string) SideEffectsField {
 	// UpDir yields dir and every directory above it, which is the order the field is searched in.
 	for current := range pathutil.UpDir(dir, filepath.Dir) {
@@ -317,16 +323,17 @@ func (f SideEffectsField) Free(file string) bool {
 				continue
 			}
 			if matchSideEffectPattern(pat, rel) {
-				return false // this file has side effects
+				return false
 			}
 		}
-		return true // not listed => free of side effects
+		return true
 	default:
 		return false
 	}
 }
 
-// ModuleSideEffectsFree reports whether file can be skipped when side-effect-only imported, per the nearest package.json "sideEffects".
+// ModuleSideEffectsFree reports whether file can be skipped when side-effect-only imported,
+// per the nearest package.json "sideEffects".
 // A nil fs reads the OS file system.
 func ModuleSideEffectsFree(fs vfs.FS, file string) bool {
 	return FindSideEffectsField(fs, filepath.Dir(file)).Free(file)

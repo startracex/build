@@ -2,8 +2,8 @@ package sourcemap
 
 import "testing"
 
-// TestApplyEditsSortsInPlace pins the contract callers rely on: edits may arrive unordered, and the
-// list is sorted before use so the same slice can be handed to a map transform afterwards.
+// TestApplyEditsSortsInPlace pins the contract callers rely on: edits may arrive unordered,
+// and the list is sorted before use so the same slice can be handed to a map transform afterwards.
 func TestApplyEditsSortsInPlace(t *testing.T) {
 	edits := []Edit{{Start: 4, End: 6, Text: "Z"}, {Start: 0, End: 1, Text: "A"}}
 	out, err := ApplyEdits("abcdef", edits)
@@ -18,9 +18,9 @@ func TestApplyEditsSortsInPlace(t *testing.T) {
 	}
 }
 
-// TestApplyEditsKeepsInsertionOrder pins the contract that insertions at one offset apply in the order
-// they were written, which is how a page gains a tag and an attribute at the same point. It also
-// rejects a comparator that breaks ties by descending end, the way pkg/link does for its own edits.
+// TestApplyEditsKeepsInsertionOrder pins the contract that insertions at one offset apply in the order written,
+// which is how a page gains a tag and an attribute at the same point.
+// It also rejects a comparator that breaks ties by descending end, the way pkg/link does for its own edits.
 func TestApplyEditsKeepsInsertionOrder(t *testing.T) {
 	const n = 32
 	edits := make([]Edit, 0, n)

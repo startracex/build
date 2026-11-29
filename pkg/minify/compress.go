@@ -90,8 +90,7 @@ func (c *compressor) visitList(stmts []*ast.Node) {
 			continue
 		}
 		if inJSDoc(stmt) {
-			// A typedef comment parses as a statement of its own; it is not code, so
-			// it neither breaks a var run nor counts as one.
+			// A typedef comment parses as a statement of its own, so it neither breaks a var run nor counts as one.
 			continue
 		}
 		if dead {
@@ -155,7 +154,7 @@ func declarationList(n *ast.Node) *ast.Node {
 	return list
 }
 
-// kindOf separates var from let and const, which cannot share one declaration list.
+// kindOf separates var, let, and const, which cannot share one declaration list.
 func kindOf(list *ast.Node) int {
 	switch {
 	case ast.IsVarConst(list):

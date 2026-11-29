@@ -19,7 +19,8 @@ func minified(t *testing.T, src string, opts Options) string {
 }
 
 // TestPrintDropsRedundantSemicolons pins where a statement terminator can go:
-// a closing brace ends the statement already, but the one at the end of the file stays because output may be concatenated.
+// a closing brace ends the statement already,
+// but the one at the end of the file stays because output may be concatenated.
 func TestPrintDropsRedundantSemicolons(t *testing.T) {
 	cases := []struct{ src, want string }{
 		{"function f() { a(); }", "function f(){a()}\n"},
@@ -41,8 +42,7 @@ func TestPrintDropsRedundantSemicolons(t *testing.T) {
 	}
 }
 
-// TestPrintDropsTrivia pins the token separator rules, which are the only place
-// that can change what a token stream means.
+// TestPrintDropsTrivia pins the token separator rules, the only place that can change what a token stream means.
 func TestPrintDropsTrivia(t *testing.T) {
 	cases := []struct{ src, want string }{
 		{"const  a  =  1 ;\n", "const a=1;\n"},
@@ -75,8 +75,8 @@ func TestPrintDropsTrivia(t *testing.T) {
 	}
 }
 
-// TestPrintKeepsAutomaticSemicolons covers the line breaks the printer replaces
-// with an explicit ; so a statement cannot join its neighbour.
+// TestPrintKeepsAutomaticSemicolons covers the line breaks the printer replaces with an explicit ;
+// so a statement cannot join its neighbour.
 func TestPrintKeepsAutomaticSemicolons(t *testing.T) {
 	cases := []struct{ src, want string }{
 		{"a()\n(b())\n", "a()(b())\n"},
@@ -296,9 +296,8 @@ function f(x) { const y = x * 2; return y }
 	}
 }
 
-// TestMinifyStaysIdempotentWithJSDoc guards the case where comments decide how
-// many references a binding has: a second run has no comments left, so a count
-// that included them would reassign the short names.
+// TestMinifyStaysIdempotentWithJSDoc guards the case where comments decide how many references a binding has:
+// a second run has no comments left, so a count that included them would reassign the short names.
 func TestMinifyStaysIdempotentWithJSDoc(t *testing.T) {
 	src := `const prefix = "!";
 /** @typedef {Object} Options
@@ -410,8 +409,8 @@ func decodePoints(t *testing.T, raw string) []mapPointCol {
 	return points
 }
 
-// testBase64Digits is spelled out here rather than shared with the encoder, so a wrong table in the
-// encoder cannot also corrupt the check that is meant to catch it.
+// testBase64Digits is spelled out here rather than shared with the encoder,
+// so a wrong table in the encoder cannot also corrupt the check that is meant to catch it.
 const testBase64Digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 func decodeVLQ(part string) ([]int, bool) {
@@ -618,8 +617,8 @@ log.push(await pending);
 log.push(await new Promise((resolve) => resolve("nested")));
 console.log(log.join(","));
 `,
-	// Const declarations a closure captures are the case a const-to-let rewrite can
-	// get wrong: the binding must stay per-iteration and must never be reassigned.
+	// Const declarations a closure captures are the case a const-to-let rewrite can get wrong:
+	// the binding must stay per-iteration and must never be reassigned.
 	"constClosures": `
 function counter(start) {
   const base = start * 2;
@@ -761,8 +760,8 @@ func TestMinifyKeepsSemantics(t *testing.T) {
 	}
 }
 
-// TestMinifyKeepsModuleNames runs a two-file graph so import and export specifiers
-// are exercised the way a real build emits them.
+// TestMinifyKeepsModuleNames runs a two-file graph,
+// so import and export specifiers are exercised the way a real build emits them.
 func TestMinifyKeepsModuleNames(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

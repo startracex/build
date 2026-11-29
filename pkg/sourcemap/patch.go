@@ -41,7 +41,8 @@ func mappingsSpan(text string) (start, end int, ok bool) {
 	return 0, 0, false
 }
 
-// scanJSONString scans the JSON string starting at text[i] (a quote) and returns the content range, the index after the closing quote, and whether any escape sequence was present.
+// scanJSONString scans the JSON string starting at text[i] (a quote) and returns the content range,
+// the index after the closing quote, and whether any escape sequence was present.
 func scanJSONString(text string, i int) (start, end, next int, escaped bool) {
 	start = i + 1
 	for j := start; j < len(text); {
@@ -88,7 +89,8 @@ func transformMappings(m *Map, fn func(string) string) (*Map, bool) {
 	return m.withMappings(next), true
 }
 
-// transformOrRewrite applies a mappings transform, falling back to decoding and re-encoding the whole map for input text the fast path cannot splice.
+// transformOrRewrite applies a mappings transform,
+// falling back to decoding and re-encoding the whole map for input text the fast path cannot splice.
 func transformOrRewrite(m *Map, fn func(string) string) *Map {
 	if out, ok := transformMappings(m, fn); ok {
 		return out

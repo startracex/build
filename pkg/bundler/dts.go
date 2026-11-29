@@ -115,7 +115,8 @@ func specifierNodes(stmt *ast.Node) []*ast.Node {
 	}
 }
 
-// rewriteDeclarationSpecifier keeps package specifiers and unemitted files: consumers resolve types from their own node_modules.
+// rewriteDeclarationSpecifier keeps package specifiers and unemitted files:
+// consumers resolve types from their own node_modules.
 func (b *emitter) rewriteDeclarationSpecifier(resolved string) bool {
 	if isPackagePath(resolved) {
 		return false

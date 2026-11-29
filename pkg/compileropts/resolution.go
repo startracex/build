@@ -7,7 +7,8 @@ import (
 	"github.com/startracex/tsgo/pkg/tspath"
 )
 
-// Resolution holds the tsconfig switches that steer module resolution, deciding which file a specifier points at rather than its emitted text.
+// Resolution holds the tsconfig switches that steer module resolution,
+// deciding which file a specifier points at rather than its emitted text.
 type Resolution struct {
 	ModuleResolution                 core.ModuleResolutionKind
 	Paths                            *collections.OrderedMap[string, []string]
@@ -18,8 +19,8 @@ type Resolution struct {
 	ForceConsistentCasingInFileNames core.Tristate
 }
 
-// ResolutionFrom reads the resolution switches; baseURL stands in for the removed tsconfig "baseUrl" option so bare specifiers still resolve against the project root.
-// A nil source yields the zero value.
+// ResolutionFrom reads the resolution switches; baseURL stands in for the removed tsconfig "baseUrl" option,
+// so bare specifiers still resolve against the project root. A nil source yields the zero value.
 func ResolutionFrom(src *core.CompilerOptions, baseURL resolve.BaseURLFallback) Resolution {
 	if src == nil {
 		return Resolution{}
@@ -35,7 +36,7 @@ func ResolutionFrom(src *core.CompilerOptions, baseURL resolve.BaseURLFallback) 
 	}
 }
 
-// Apply copies the switches onto dst.
+// Apply writes resolution switches to dst without touching other options.
 func (o Resolution) Apply(dst *core.CompilerOptions) {
 	dst.ModuleResolution = o.ModuleResolution
 	dst.Paths = o.Paths

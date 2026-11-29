@@ -10,8 +10,9 @@ import (
 	"github.com/startracex/build/pkg/sourcemap"
 )
 
-// minifiedFile is what one worker produced for one emitted file. Nothing is written to the result
-// until every worker is done, so the reads a worker makes stay valid.
+// minifiedFile is what one worker produced for one emitted file.
+// Nothing is written to the result until every worker is done,
+// so the reads a worker makes stay valid.
 type minifiedFile struct {
 	code string
 	// mapData replaces the .map file at mapAt when mapAt is not negative.
@@ -35,8 +36,9 @@ func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}
 			maps[file.Path] = i
 		}
 	}
-	// Files are independent, so each one shrinks on its own worker; the results are applied in order
-	// afterwards, which keeps the entry text and the map files consistent.
+	// Files are independent, so each one shrinks on its own worker;
+	// the results are applied in order afterwards,
+	// which keeps the entry text and the map files consistent.
 	out := make([]minifiedFile, len(result.Files))
 	err := parallel(b.ctx, b.concurrency, len(result.Files), func(i int) error {
 		file := &result.Files[i]
@@ -53,8 +55,8 @@ func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}
 			return nil
 		}
 		code, trailer := splitSourceMappingURL(file.Data)
-		// An IIFE declares its global name as a top-level var; renaming it would
-		// break consumers. The wrapped body is function scoped and still mangled.
+		// An IIFE declares its global name as a top-level var; renaming it would break consumers.
+		// The wrapped body is function scoped and still mangled.
 		_, mt := mangleTopLevel[file.Path]
 		res, err := minify.Minify(code, minify.Options{
 			Compress:       true,
@@ -79,8 +81,8 @@ func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}
 		if err != nil || previous.IsZero() {
 			return nil
 		}
-		// The minify map goes from the emitted text to the linked text; the existing
-		// map goes from there to the sources, so composing keeps one map for both.
+		// The minify map goes from the emitted text to the linked text;
+		// the existing map goes from there to the sources, so composing keeps one map for both.
 		out[i].mapData, out[i].mapAt = sourcemap.Compose(previous, res.Map, "").JSON(), index
 		return nil
 	})
@@ -101,8 +103,8 @@ func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}
 	return nil
 }
 
-// splitSourceMappingURL separates a trailing sourceMappingURL comment, which the
-// minifier would drop as trivia, so it can be restored after shrinking.
+// splitSourceMappingURL separates a trailing sourceMappingURL comment,
+// which the minifier would drop as trivia, so it can be restored after shrinking.
 func splitSourceMappingURL(code string) (body, trailer string) {
 	const marker = "//# sourceMappingURL="
 	index := strings.LastIndex(code, marker)

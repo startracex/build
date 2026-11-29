@@ -150,7 +150,8 @@ func mustMappings(t *testing.T, mapText string) string {
 	return raw.Mappings
 }
 
-// Source map columns are UTF-16 code units, so a line with non-ASCII text before a mapping must not be treated as a byte offset:
+// Source map columns are UTF-16 code units,
+// so a line with non-ASCII text before a mapping must not be treated as a byte offset:
 // doing so drops the point inside an unrelated replacement.
 func TestRemapEditsCountsUTF16Columns(t *testing.T) {
 	src := "var a = \"中文\"; foo();\n"

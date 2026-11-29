@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// TestDefaultAnonymousDeclarations guards `export default function(){}` / `class{}`: the stripped
-// declaration must stay valid and the default export must survive.
+// TestDefaultAnonymousDeclarations guards `export default function(){}` / `class{}`:
+// the stripped declaration must stay valid and the default export must survive.
 func TestDefaultAnonymousDeclarations(t *testing.T) {
 	cases := []struct {
 		name string
@@ -101,8 +101,7 @@ console.log(JSON.stringify({ def, a }));`,
 	}
 }
 
-// TestObjectPropertyPruningKeepsSideEffects guards dropping unused object properties whose
-// initializers run code.
+// TestObjectPropertyPruningKeepsSideEffects guards dropping unused object properties whose initializers run code.
 func TestObjectPropertyPruningKeepsSideEffects(t *testing.T) {
 	mods := map[string]string{
 		"index.js": `import { log } from "./log.js";
@@ -122,8 +121,8 @@ console.log(JSON.stringify({ b: o.b }));
 	}
 }
 
-// TestObjectAccessorBodyReferencesStayLive guards getters in non-escaping object literals: their
-// bodies must be scanned so imported bindings they read are not dropped.
+// TestObjectAccessorBodyReferencesStayLive guards getters in non-escaping object literals:
+// their bodies must be scanned so imported bindings they read are not dropped.
 func TestObjectAccessorBodyReferencesStayLive(t *testing.T) {
 	mods := map[string]string{
 		"index.js": `import { helper } from "./helper.js";
@@ -143,8 +142,8 @@ console.log(JSON.stringify({ x: o.x }));
 	}
 }
 
-// TestOverlappingEditsKeepModuleBody guards that a rename inside a pruned object property does not
-// make the edit set invalid and silently drop the whole module body.
+// TestOverlappingEditsKeepModuleBody guards the rename inside a pruned object property.
+// An edit set that overlaps would silently drop the whole module body.
 func TestOverlappingEditsKeepModuleBody(t *testing.T) {
 	mods := map[string]string{
 		"index.js": `import { helper } from "./helper.js";

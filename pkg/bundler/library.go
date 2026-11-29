@@ -162,7 +162,8 @@ func wrapCommonJSForESM(code string) string {
 		"export default __cjs_default;\n"
 }
 
-// libraryOutputRel returns an output path that cannot escape OutDir; dependencies use depsDir and the path below node_modules to hide pnpm layout.
+// libraryOutputRel returns an output path that cannot escape OutDir;
+// dependencies use depsDir and the path below node_modules to hide pnpm layout.
 func libraryOutputRel(root, abs, depsDir string) string {
 	jsAbs := modpath.JavascriptOutputAbs(abs)
 	// Dependencies go through depsDir even when the root contains node_modules, to avoid leaking pnpm store paths.
@@ -179,8 +180,8 @@ func libraryOutputRel(root, abs, depsDir string) string {
 	return filepath.Base(filepath.ToSlash(jsAbs))
 }
 
-// uniqueOutputPath claims a rendered name for this output, deferring to the build-wide set so two
-// outputs never take one path.
+// uniqueOutputPath claims a rendered name for this output,
+// deferring to the build-wide set so two outputs never take one path.
 func (b *emitter) uniqueOutputPath(path string) string {
 	return b.state.reserve(path)
 }

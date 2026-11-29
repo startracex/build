@@ -12,8 +12,8 @@ import (
 	"github.com/startracex/build/pkg/plugin"
 )
 
-// concurrencyProject writes a diamond plus a cycle, which is the shape that catches a loader that
-// loads one module twice or deadlocks on a cycle.
+// concurrencyProject writes a diamond plus a cycle,
+// which is the shape that catches a loader that loads one module twice or deadlocks on a cycle.
 func concurrencyProject(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -30,8 +30,8 @@ export const out = left + right;
 	return dir
 }
 
-// TestConcurrencyMatchesSequential checks that the workers change only the schedule, never the
-// output: every file must come out byte for byte the same as a build that runs inline.
+// TestConcurrencyMatchesSequential checks that the workers change only the schedule,
+// never the output: every file must come out byte for byte the same as a build that runs inline.
 func TestConcurrencyMatchesSequential(t *testing.T) {
 	dir := concurrencyProject(t)
 	entry := filepath.Join(dir, "main.ts")
@@ -67,8 +67,8 @@ func TestConcurrencyMatchesSequential(t *testing.T) {
 	}
 }
 
-// TestConcurrencyLoadsEachModuleOnce checks the claim that replaces the old loading map: with several
-// workers, a module reached by two importers must still be read, transpiled, and loaded once.
+// TestConcurrencyLoadsEachModuleOnce checks the claim that replaces the old loading map:
+// with several workers, a module reached by two importers must still be read, transpiled, and loaded once.
 func TestConcurrencyLoadsEachModuleOnce(t *testing.T) {
 	dir := concurrencyProject(t)
 	var loads sync.Map
@@ -99,9 +99,9 @@ func TestConcurrencyLoadsEachModuleOnce(t *testing.T) {
 	}
 }
 
-// TestConcurrencyOverlapsLoads proves the walk really runs modules at once rather than just finishing
-// in the same order: each load hook holds its goroutine briefly, so a loader that recurses inline can
-// never have two modules inside the hook together.
+// TestConcurrencyOverlapsLoads proves the walk runs modules at once rather than just finishing in the same order.
+// Each load hook holds its goroutine briefly,
+// so a loader that recurses inline can never have two modules inside the hook together.
 func TestConcurrencyOverlapsLoads(t *testing.T) {
 	if resolveConcurrency(0) < 2 {
 		t.Skip("needs more than one CPU to overlap")
@@ -146,8 +146,9 @@ func TestConcurrencyOverlapsLoads(t *testing.T) {
 	}
 }
 
-// TestConcurrencyIsDeterministic guards the promise that workers do not change the result: a repeated
-// concurrent build must produce the same bytes, which a shared map written without a claim would not.
+// TestConcurrencyIsDeterministic guards the promise that workers do not change the result:
+// a repeated concurrent build must produce the same bytes,
+// which a shared map written without a claim would not.
 func TestConcurrencyIsDeterministic(t *testing.T) {
 	dir := concurrencyProject(t)
 	entry := filepath.Join(dir, "main.ts")
@@ -178,8 +179,8 @@ func TestConcurrencyIsDeterministic(t *testing.T) {
 	}
 }
 
-// TestConcurrencySurvivesCycles checks that a cycle resolves in both modes: a concurrent loader that
-// waited for a module it already owned would deadlock here.
+// TestConcurrencySurvivesCycles checks that a cycle resolves in both modes:
+// a concurrent loader that waited for a module it already owned would deadlock here.
 func TestConcurrencySurvivesCycles(t *testing.T) {
 	for _, workers := range []int{1, 8} {
 		dir := concurrencyProject(t)
@@ -198,8 +199,8 @@ func TestConcurrencySurvivesCycles(t *testing.T) {
 	}
 }
 
-// TestConcurrencyZeroUsesWorkers checks the option's meaning: zero means one worker per CPU, and a
-// negative value turns parallelism off rather than asking for a negative count.
+// TestConcurrencyZeroUsesWorkers checks the option's meaning: zero means one worker per CPU,
+// and a negative value turns parallelism off rather than asking for a negative count.
 func TestConcurrencyZeroUsesWorkers(t *testing.T) {
 	if got := resolveConcurrency(0); got < 1 {
 		t.Fatalf("zero workers resolved to %d", got)
@@ -212,8 +213,8 @@ func TestConcurrencyZeroUsesWorkers(t *testing.T) {
 	}
 }
 
-// TestParallelReportsFirstErrorInOrder checks that a sequential build fails on the lowest index, so a
-// deterministic caller sees the same error every time.
+// TestParallelReportsFirstErrorInOrder checks that a sequential build fails on the lowest index,
+// so a deterministic caller sees the same error every time.
 func TestParallelReportsFirstErrorInOrder(t *testing.T) {
 	err := parallel(context.Background(), 1, 4, func(i int) error {
 		if i >= 2 {
@@ -226,8 +227,8 @@ func TestParallelReportsFirstErrorInOrder(t *testing.T) {
 	}
 }
 
-// splitProject writes two entries that share a module and each reach a lazy one, which is the shape
-// that makes a split build emit a shared chunk plus two async chunks.
+// splitProject writes two entries that share a module and each reach a lazy one,
+// which is the shape that makes a split build emit a shared chunk plus two async chunks.
 func splitProject(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -245,8 +246,9 @@ export const loadLazyB = () => import("./lazy-b.js");
 	return dir
 }
 
-// TestSplitConcurrencyMatchesSequential covers the parallel half of a split build: chunks and entries
-// link at once, and every file must still come out byte for byte the same as an inline build.
+// TestSplitConcurrencyMatchesSequential covers the parallel half of a split build:
+// chunks and entries link at once,
+// and every file must still come out byte for byte the same as an inline build.
 func TestSplitConcurrencyMatchesSequential(t *testing.T) {
 	dir := splitProject(t)
 	build := func(workers int) *Result {

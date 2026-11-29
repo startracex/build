@@ -4,7 +4,8 @@ import (
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
-// specifiers lists modules loaded by value imports, re-exports, dynamic import(), and require(); type-only imports are erased.
+// specifiers lists modules loaded by value imports, re-exports, dynamic import(), and require();
+// type-only imports are erased.
 func specifiers(file *ast.SourceFile) []string {
 	if file == nil || file.Statements == nil {
 		return nil

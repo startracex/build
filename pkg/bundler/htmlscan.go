@@ -6,11 +6,12 @@ import (
 	"golang.org/x/net/html"
 )
 
-// htmlScanner walks a page with x/net/html's tokenizer and reports start tags with the byte ranges
-// the build may rewrite. The tokenizer owns the state machine — comments, doctypes, bogus comments,
-// raw text bodies, and character references — which is the part a hand-written scan gets wrong.
-// It does not report offsets, but Raw is the exact source slice for each token and the tokens tile
-// the input, so adding up its length recovers them.
+// htmlScanner walks a page with x/net/html's tokenizer and reports the start tags the build may rewrite.
+// Each tag comes with the byte range it occupies. The tokenizer owns the state machine: comments,
+// doctypes, bogus comments, raw text bodies, and character references.
+// That state machine is what a hand-written scan gets wrong. The tokenizer does not report offsets,
+// but Raw is the exact source slice for each token. The tokens tile the input,
+// so adding up their lengths recovers the offsets.
 type htmlScanner struct {
 	z      *html.Tokenizer
 	offset int
@@ -72,8 +73,7 @@ func (s *htmlScanner) next() (htmlTag, bool) {
 		if !rawTextElements[tag.name] {
 			return tag, true
 		}
-		// A raw text element reports its body as the next token; an empty one reports its end tag,
-		// which the scan does not need.
+		// A raw text element reports its body as the next token; an empty one reports its end tag, which the scan ignores.
 		body := s.z.Next()
 		raw = s.z.Raw()
 		if body == html.TextToken {
@@ -85,9 +85,10 @@ func (s *htmlScanner) next() (htmlTag, bool) {
 	}
 }
 
-// parseTag reads one start tag out of its raw source text, which the tokenizer guarantees starts at
-// '<' and ends at '>'. Attribute values are unescaped so they can be resolved as file names, while
-// the recorded range still points at the bytes as written.
+// parseTag reads one start tag out of its raw source text,
+// which the tokenizer guarantees starts at '<' and ends at '>'.
+// Attribute values are unescaped so they can be resolved as file names,
+// while the recorded range still points at the bytes as written.
 func parseTag(raw []byte, start int) htmlTag {
 	tag := htmlTag{start: start, end: start + len(raw)}
 	i := 1

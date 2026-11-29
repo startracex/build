@@ -15,7 +15,7 @@ import (
 	"github.com/startracex/tsgo/pkg/vfs"
 )
 
-// Kind classifies how an import is treated at emit time.
+// Kind classifies how an import is treated at emit time. None means the path is not an asset.
 type Kind int
 
 const (
@@ -25,25 +25,26 @@ const (
 	CSS
 )
 
-// Unit is one loaded asset module. It holds only what the source file decides, so a single unit
-// serves every output of a build; the emitted name and the URL an importer sees are rendered per
-// output by OutPath and JSModule.
+// Unit is one loaded asset module. It holds only what the source file decides,
+// so a single unit serves every output of a build;
+// the emitted name and the URL an importer sees are rendered per output by OutPath and JSModule.
 type Unit struct {
 	Kind Kind
 	// OutRel is the emit path under the built-in layout, which depends on the content alone.
 	OutRel string
-	// Rel is the source-relative name the output path is rendered from, kept so a caller that
-	// rewrites the content can render the name again with a hash of the text it actually writes.
+	// Rel is the source-relative name the output path is rendered from,
+	// kept so a caller that rewrites the content can render the name again with a hash of the text it actually writes.
 	Rel    string
 	Source string // absolute source path
-	Text   string // for raw
-	Data   []byte
+	Text   string // decoded content, kept only for Raw imports
+	Data   []byte // file content as read; every kind emits from it
 	// hash is the content hash an AssetFileNames pattern substitutes.
 	hash string
 }
 
-// OutPath returns the emit path one output gives this asset. An empty pattern keeps the built-in
-// content-hashed name, which no output can change.
+// OutPath returns the emit path one output gives this asset.
+// An empty pattern keeps the built-in name, which no output can change;
+// only URL assets carry a content hash in it.
 func (u *Unit) OutPath(assetFileNames string) string {
 	if assetFileNames == "" {
 		return u.OutRel
@@ -61,9 +62,9 @@ func (u *Unit) OutPath(assetFileNames string) string {
 	}))
 }
 
-// JSModule returns the synthetic module an importer of this asset receives. A ?url import carries
-// the public path and the emitted name, so its text differs between outputs even though the loaded
-// unit does not.
+// JSModule returns the synthetic module an importer of this asset receives.
+// A ?url import carries the public path and the emitted name,
+// so its text differs between outputs even though the unit does not.
 func (u *Unit) JSModule(publicPath, assetFileNames string) string {
 	switch u.Kind {
 	case Raw:
@@ -131,8 +132,8 @@ func KindForPath(abs string, q Query) (Kind, bool) {
 	}
 }
 
-// IsExt reports whether ext (with dot) is a known static asset extension.
-// A page imported from a module is copied like any other asset; only an entry page is rewritten.
+// IsExt reports whether ext, with its dot, names a known static asset; a page counts,
+// since an imported page is copied like any other asset.
 func IsExt(ext string) bool {
 	switch strings.ToLower(ext) {
 	case ".css", ".scss", ".sass", ".less",
@@ -157,8 +158,8 @@ func JoinPublicPath(public, rel string) string {
 	return public + "/" + strings.TrimPrefix(rel, "/")
 }
 
-// Load reads an asset through fs and returns the unit. A nil fs reads the OS file system. The unit
-// holds no output setting: OutPath and JSModule render one output's view of it.
+// Load reads an asset through fs and returns the unit. A nil fs reads the OS file system.
+// The unit holds no output setting: OutPath and JSModule render one output's view of it.
 func Load(fs vfs.FS, abs string, kind Kind, rootDir string) (*Unit, error) {
 	data, err := modpath.ReadFile(fs, abs)
 	if err != nil {
@@ -175,8 +176,8 @@ func Load(fs vfs.FS, abs string, kind Kind, rootDir string) (*Unit, error) {
 		// An unknown kind reaches emit as a URL, which is the only form that names a file.
 		kind = URL
 	}
-	// One digest serves both the emitted name and the [hash] placeholder. Hashing the bytes directly
-	// also keeps a large asset from being copied into a string just to be read.
+	// One digest serves both the emitted name and the [hash] placeholder.
+	// Hashing the bytes directly also keeps a large asset from being copied into a string just to be read.
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	outRel := rel

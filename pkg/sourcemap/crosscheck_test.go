@@ -7,7 +7,8 @@ import (
 	tssm "github.com/startracex/tsgo/pkg/sourcemap"
 )
 
-// TestMappingsMatchTSGoDecoder reads our encoded mappings with the decoder the TypeScript compiler ships, so the segment layout cannot drift from the implementation that consumes our maps.
+// TestMappingsMatchTSGoDecoder reads our encoded mappings with the decoder the TypeScript compiler ships,
+// so the segment layout cannot drift from the implementation that consumes our maps.
 func TestMappingsMatchTSGoDecoder(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
 	for iter := range 200 {

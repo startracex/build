@@ -2,7 +2,8 @@ package jsedit
 
 import "github.com/startracex/tsgo/pkg/ast"
 
-// SameTokens compares two parses ignoring positions, whitespace, comments, and optional semicolons, so a reprint compares equal but any emitter transform (downleveling, rewritten class fields, new helpers) does not.
+// SameTokens compares two parses ignoring positions, whitespace, comments, and optional semicolons,
+// so a reprint compares equal but any emitter transform (downleveling, rewritten class fields, new helpers) does not.
 func SameTokens(aSrc string, a *ast.SourceFile, bSrc string, b *ast.SourceFile) bool {
 	var aStmts, bStmts []*ast.Node
 	if a != nil && a.Statements != nil {

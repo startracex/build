@@ -23,7 +23,8 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-// applyTSConfig applies tsconfig.json and returns compiler options affecting emitted code, declarations and module resolution.
+// applyTSConfig applies tsconfig.json and returns compiler options affecting emitted code,
+// declarations and module resolution.
 func applyTSConfig(c *cli.Context, opts *bundler.Options, out *bundler.OutputOptions) (*core.CompilerOptions, error) {
 	// Files on the command line (without -p) ignore tsconfig.json, matching classic tsc CLI behavior.
 	if c.String("project") == "" && len(opts.Entries) > 0 {

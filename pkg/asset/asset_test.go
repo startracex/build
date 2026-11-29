@@ -46,8 +46,8 @@ func TestJavascriptOutputAbs(t *testing.T) {
 	}
 }
 
-// The emitted name and the [hash] placeholder come from one digest of the content, so a pattern has
-// to render the same bytes the built-in name was derived from.
+// The emitted name and the [hash] placeholder come from one digest of the content,
+// so a pattern has to render the same bytes the built-in name was derived from.
 func TestOneDigestNamesFileAndPlaceholder(t *testing.T) {
 	dir := t.TempDir()
 	abs := filepath.Join(dir, "icon.svg")

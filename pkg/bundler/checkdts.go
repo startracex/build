@@ -13,9 +13,9 @@ import (
 	"github.com/startracex/tsgo/pkg/core"
 )
 
-// attachDeclarations gives this output the types its modules emit. The text is produced once for the
-// whole build and kept beside the units rather than on them, so an output that emits declarations
-// never changes the graph another output reads.
+// attachDeclarations gives this output the types its modules emit.
+// The text is produced once for the whole build and kept beside the units rather than on them,
+// so an output that emits declarations never changes the graph another output reads.
 func (b *emitter) attachDeclarations() error {
 	if !b.output.declaration(b.compilerOpts) {
 		return nil
@@ -28,9 +28,10 @@ func (b *emitter) attachDeclarations() error {
 	return nil
 }
 
-// collectDeclarations emits the types of every module through the checker's program emit, falling
-// back to single-file transpile. Maps are always produced, since whether one is kept is an output's
-// choice; the sourceMappingURL comment is stripped because each output adds its own.
+// collectDeclarations emits the types of every module through the checker's program emit,
+// falling back to single-file transpile. Maps are always produced,
+// since whether one is kept is an output's choice;
+// the sourceMappingURL comment is stripped because each output adds its own.
 func (b *bundler) collectDeclarations() declared {
 	var absPaths []string
 	for id := range b.units.Iterator() {

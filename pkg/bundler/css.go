@@ -16,8 +16,8 @@ import (
 // styleResolver maps one URL a stylesheet points at to the URL the output should carry.
 type styleResolver func(abs, suffix string) (string, error)
 
-// emitEntryCSS writes one concatenated stylesheet for an app entry. The text is rewritten before it is
-// named, so a change to a URL inside it also changes its hash.
+// emitEntryCSS writes one concatenated stylesheet for an app entry.
+// The text is rewritten before it is named, so a change to a URL inside it also changes its hash.
 func (b *emitter) emitEntryCSS(result *Result, jsOut, entryAbs string) error {
 	if b.outMode != ModeApp {
 		return nil
@@ -48,8 +48,9 @@ func (b *emitter) emitEntryCSS(result *Result, jsOut, entryAbs string) error {
 	return nil
 }
 
-// emitStyleFile writes one stylesheet the build copied, rewriting the URLs it points at for its own
-// output location. resolve emits or registers the files those URLs name.
+// emitStyleFile writes one stylesheet the build copied,
+// rewriting the URLs it points at for its own output location.
+// resolve emits or registers the files those URLs name.
 func (b *emitter) emitStyleFile(result *Result, au *asset.Unit, outRoot string, resolve styleResolver) (string, error) {
 	outPath := filepath.Join(outRoot, filepath.FromSlash(au.OutRel))
 	if b.output.AssetFileNames != "" {
@@ -102,8 +103,8 @@ func (b *emitter) stylePath(jsOut, rel, outRoot, text string) string {
 	return modpath.ReplaceExt(jsOut, ".css")
 }
 
-// stylePatternName renders AssetFileNames for a stylesheet; hash may be empty when only the directory
-// matters. The result is joined with the output root.
+// stylePatternName renders AssetFileNames for a stylesheet;
+// hash may be empty when only the directory matters. The result is joined with the output root.
 func (b *emitter) stylePatternName(rel, hash, outRoot string) string {
 	rendered := output.RenderFileName(b.output.AssetFileNames, output.FileNameParts{
 		Name:   modpath.BaseStem(rel),
@@ -116,8 +117,8 @@ func (b *emitter) stylePatternName(rel, hash, outRoot string) string {
 	return filepath.Join(outRoot, filepath.FromSlash(rendered))
 }
 
-// cssForEntry concatenates the stylesheets an entry reaches, in the order the cascade expects, with
-// every URL rewritten to resolve from outPath.
+// cssForEntry concatenates the stylesheets an entry reaches, in the order the cascade expects,
+// with every URL rewritten to resolve from outPath.
 func (b *emitter) cssForEntry(entryAbs, outPath string) (string, map[string]bool, error) {
 	parts := make([]string, 0, 4)
 	sources := map[string]bool{}
@@ -137,8 +138,8 @@ func (b *emitter) cssForEntry(entryAbs, outPath string) (string, map[string]bool
 	return strings.Join(parts, "\n"), sources, nil
 }
 
-// cssOrder lists the stylesheets an entry reaches, dependencies first, following the import order of
-// each module so a later import still wins the cascade.
+// cssOrder lists the stylesheets an entry reaches, dependencies first,
+// following the import order of each module so a later import still wins the cascade.
 func (b *emitter) cssOrder(entryAbs string) []string {
 	graph := b.staticDeps()
 	var order []string
@@ -160,8 +161,9 @@ func (b *emitter) cssOrder(entryAbs string) []string {
 	return order
 }
 
-// processCSS rewrites one stylesheet: a local @import is replaced by the file it names, and every other
-// URL the build owns is pointed at its emitted copy. Bytes outside those ranges are kept as written.
+// processCSS rewrites one stylesheet: a local @import is replaced by the file it names,
+// and every other URL the build owns is pointed at its emitted copy.
+// Bytes outside those ranges are kept as written.
 func (b *emitter) processCSS(src, srcPath, outPath string, seen map[string]bool, resolve styleResolver) (string, error) {
 	refs := css.Refs(src)
 	if len(refs) == 0 {
@@ -196,9 +198,10 @@ func (b *emitter) processCSS(src, srcPath, outPath string, seen map[string]bool,
 	return text, nil
 }
 
-// inlineImport replaces one @import statement with the stylesheet it names, wrapped in the at-rules
-// its condition asks for. A local import that cannot be read fails the build, since the output would
-// otherwise point at a file it never emitted.
+// inlineImport replaces one @import statement with the stylesheet it names,
+// wrapped in the at-rules its condition asks for.
+// A local import that cannot be read fails the build,
+// since the output would otherwise point at a file it never emitted.
 func (b *emitter) inlineImport(abs string, ref css.Ref, srcPath, outPath string, seen map[string]bool, resolve styleResolver) (string, error) {
 	id := modpath.ModuleID(abs)
 	if seen[id] {
@@ -218,8 +221,8 @@ func (b *emitter) inlineImport(abs string, ref css.Ref, srcPath, outPath string,
 	return wrapImport(stripCharset(text), ref.Condition), nil
 }
 
-// styleURL returns a resolver that emits the file one stylesheet URL names and points at it from
-// cssDir, or under the public path when one is set.
+// styleURL returns a resolver that emits the file one stylesheet URL names and points at it from cssDir,
+// or under the public path when one is set.
 func (b *emitter) styleURL(cssDir string) styleResolver {
 	return func(abs, suffix string) (string, error) {
 		if err := b.loadAsset(abs, asset.URL); err != nil {
@@ -237,8 +240,8 @@ func (b *emitter) styleURL(cssDir string) styleResolver {
 	}
 }
 
-// wrapImport puts the at-rules an @import condition names around the inlined text: layer, then
-// supports, then media, outermost first, the way the cascade reads them.
+// wrapImport puts the at-rules an @import condition names around the inlined text: layer,
+// then supports, then media, outermost first, the way the cascade reads them.
 func wrapImport(text, condition string) string {
 	open, count := importWrappers(condition)
 	if count == 0 {

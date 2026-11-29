@@ -22,7 +22,9 @@ func StripShebang(js string) string {
 	return ""
 }
 
-// StripSourceMappingComment removes //# and legacy //@ sourceMappingURL comments in line and block form; line terminators follow JavaScript rules (LF, CR, CRLF, LS, PS), and a comment ends at its own terminator so trailing code stays.
+// StripSourceMappingComment removes //# and legacy //@ sourceMappingURL comments in line and block form;
+// line terminators follow JavaScript rules (LF, CR, CRLF, LS, PS),
+// and a comment ends at its own terminator so trailing code stays.
 func StripSourceMappingComment(src string) string {
 	// Fast path: most modules carry no source map comment at all.
 	if strings.LastIndex(src, "sourceMappingURL=") == -1 {
@@ -84,7 +86,6 @@ func cutLine(src string, exotic bool) (lineEnd, next int) {
 	}
 }
 
-// isSourceMappingLine reports whether line is a sourceMappingURL comment.
 func isSourceMappingLine(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	switch {
@@ -138,7 +139,7 @@ func WalkRequires(n *ast.Node, fn func(arg *ast.Node)) {
 	})
 }
 
-// WalkImportCalls visits import(...) call arguments under n.
+// WalkImportCalls visits the specifier of every import(...) call under n, skipping computed arguments.
 func WalkImportCalls(n *ast.Node, fn func(arg *ast.Node)) {
 	if n == nil {
 		return
@@ -158,8 +159,8 @@ func WalkImportCalls(n *ast.Node, fn func(arg *ast.Node)) {
 	})
 }
 
-// ContainsJSX reports whether n or any child is a JSX node. The parser accepts the JSX variant, so a
-// caller that needs plain JavaScript has to ask.
+// ContainsJSX reports whether n or any child is a JSX node. The parser accepts the JSX variant,
+// so a caller that needs plain JavaScript has to ask.
 func ContainsJSX(n *ast.Node) bool {
 	if n == nil {
 		return false

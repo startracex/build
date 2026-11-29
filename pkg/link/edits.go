@@ -7,9 +7,8 @@ import (
 	"github.com/startracex/build/pkg/sourcemap"
 )
 
-// sanitizeEdits sorts edits and drops any that overlap an earlier one. A pruned declaration can
-// contain rename edits; the removal wins so the rendered module stays valid instead of every edit
-// being rejected and the whole module body disappearing.
+// sanitizeEdits sorts edits and drops any that overlap an earlier one. A pruned declaration can contain rename edits;
+// the removal wins, so the rendered module stays valid instead of losing every edit and the whole body.
 func sanitizeEdits(edits []sourcemap.Edit) []sourcemap.Edit {
 	if len(edits) == 0 {
 		return nil
@@ -34,7 +33,6 @@ func sanitizeEdits(edits []sourcemap.Edit) []sourcemap.Edit {
 	return out
 }
 
-// applyEdits applies sanitized edits to src.
 func applyEdits(src string, edits []sourcemap.Edit) string {
 	clean := sanitizeEdits(edits)
 	if len(clean) == 0 {

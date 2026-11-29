@@ -11,7 +11,7 @@ import (
 	"github.com/startracex/tsgo/pkg/vfs"
 )
 
-// Resolver resolves import specifiers during linking.
+// Resolver maps a specifier imported from importer to a bundle path; external reports a path left unbundled.
 type Resolver interface {
 	Resolve(importer, spec string) (path string, external bool, err error)
 }
@@ -29,18 +29,19 @@ type Module struct {
 	JSMap *sourcemap.Map
 }
 
-// Cache memoizes what linking derives from the file system. A split build links one file per chunk
-// from the same graph, and the package.json fields that decide side-effect pruning cannot change
-// while it runs, so one lookup serves every file. The zero value is ready to use.
+// Cache memoizes what linking derives from the file system.
+// A split build links one file per chunk from the same graph,
+// and the package.json fields that decide side-effect pruning cannot change while it runs,
+// so one lookup serves every file. The zero value is ready to use.
 type Cache struct {
-	// sideEffects maps a directory to the nearest package.json above it, so a graph spread over one
-	// tree reads each package.json once instead of once per module.
+	// sideEffects maps a directory to the nearest package.json above it,
+	// so a graph spread over one tree reads each package.json once instead of once per module.
 	sideEffects sync.Map // directory -> treeshake.SideEffectsField
 }
 
-// sideEffectsFree reports whether a module can be dropped from a side-effect-only import. Files in
-// one directory share the lookup, since the walk starts there; the answer itself is per file, because
-// a "sideEffects" array names individual paths.
+// sideEffectsFree reports whether a module can be dropped from a side-effect-only import.
+// Files in one directory share the lookup, since the walk starts there;
+// the answer itself is per file, because a "sideEffects" array names individual paths.
 func (c *Cache) sideEffectsFree(fs vfs.FS, file string) bool {
 	dir := filepath.Dir(file)
 	cached, ok := c.sideEffects.Load(dir)
@@ -53,7 +54,8 @@ func (c *Cache) sideEffectsFree(fs vfs.FS, file string) bool {
 
 // Options configure a Link call.
 type Options struct {
-	Format       string // "esm", "cjs", "iife", "umd"
+	Format string // "esm", "cjs", "iife", or "umd"; empty means "esm" and iife/umd render as cjs
+	// LinkingChunk is the output-relative path of the chunk being linked; empty puts it at the root.
 	LinkingChunk string
 	Chunks       ChunkTable
 	Resolver     Resolver

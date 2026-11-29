@@ -38,7 +38,7 @@ func preferredLoadFormat(outputs []OutputOptions) Format {
 	return FormatCJS
 }
 
-// effectiveRootDir prefers Options.RootDir, then tsconfig rootDir, then the deepest directory shared by entries.
+// effectiveRootDir returns Options.RootDir or the tsconfig rootDir, and "" when neither is set.
 func effectiveRootDir(opts Options, cwd string) string {
 	if opts.RootDir != "" {
 		if abs, err := modpath.AbsPath(cwd, opts.RootDir); err == nil {
@@ -168,9 +168,9 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 		pages:        entries.pages,
 		linkCache:    &link.Cache{},
 	}
-	// Both graph views and the declaration emit are derived from the loaded units alone, so they are
-	// evaluated on first use and read-only afterwards; an emit stage can ask for them without writing
-	// to the bundler.
+	// Both graph views and the declaration emit are derived from the loaded units alone,
+	// so they are evaluated on first use and read-only afterwards;
+	// an emit stage can ask for them without writing to the bundler.
 	b.graph = graphCache{
 		deps:       sync.OnceValue(b.collectStaticDeps),
 		asyncEdges: sync.OnceValue(b.collectAsyncEdges),
@@ -214,8 +214,8 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 			return nil, nil, err
 		}
 	}
-	// Join the walk before anything reads the graph: every module and its dependencies are registered
-	// by the time this returns, and b.walk is spent afterwards.
+	// Join the walk before anything reads the graph:
+	// every module and its dependencies are registered by the time this returns, and b.walk is spent afterwards.
 	if b.walk != nil {
 		err := b.walk.Wait()
 		b.walk = nil
@@ -230,9 +230,9 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 	return b, roots, nil
 }
 
-// rewriteDefines applies the define/drop rewrite, which parses and folds each module on its own, so
-// modules are rewritten on bounded workers. Ids are sorted first, so a sequential build fails in a
-// fixed order and a concurrent one does not depend on map iteration.
+// rewriteDefines applies the define/drop rewrite, which parses and folds each module on its own,
+// so modules are rewritten on bounded workers. Ids are sorted first,
+// so a sequential build fails in a fixed order and a concurrent one does not depend on map iteration.
 func (b *bundler) rewriteDefines() error {
 	var ids []string
 	for id, unit := range b.units.Iterator() {
@@ -315,8 +315,8 @@ func validateDepsDir(depsDir string) error {
 	return nil
 }
 
-// emit produces one output. Every stage works through the emitter, which owns the mutable state, so
-// the bundler itself is read-only while outputs are produced.
+// emit produces one output. Every stage works through the emitter, which owns the mutable state,
+// so the bundler itself is read-only while outputs are produced.
 func (e *emitter) emit(roots []string) (*Result, error) {
 	var result *Result
 	var err error
@@ -337,8 +337,8 @@ func (e *emitter) emit(roots []string) (*Result, error) {
 	return result, nil
 }
 
-// emitBundle links one entry into a single file and wraps it in the requested format. IIFE and UMD
-// link as CommonJS first, since their wrapper supplies the module scope.
+// emitBundle links one entry into a single file and wraps it in the requested format.
+// IIFE and UMD link as CommonJS first, since their wrapper supplies the module scope.
 func (e *emitter) emitBundle(entry string) (*Result, error) {
 	emitFmt := e.output.Format
 	linkFmt := emitFmt

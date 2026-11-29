@@ -97,8 +97,8 @@ func TestHTMLEntrySingleFileOutput(t *testing.T) {
 	}
 }
 
-// TestHTMLEntryExtractsInlineModule checks that an inline module becomes its own file, so its imports
-// resolve like any other entry and the page keeps a src attribute.
+// TestHTMLEntryExtractsInlineModule checks that an inline module becomes its own file,
+// so its imports resolve like any other entry and the page keeps a src attribute.
 func TestHTMLEntryExtractsInlineModule(t *testing.T) {
 	dir := htmlProject(t, map[string]string{
 		"index.html": `<!doctype html><html><body><script type="module">import { value } from "./util.js";document.title = value;</script></body></html>`,
@@ -227,8 +227,7 @@ func TestHTMLEntryReachesGenerate(t *testing.T) {
 	}
 }
 
-// TestHTMLEntryReportsUnreadableScript checks that a src the build cannot read fails the build
-// instead of leaving a path that will not exist in the output.
+// TestHTMLEntryReportsUnreadableScript checks that an unreadable src fails the build instead of leaving a missing path.
 func TestHTMLEntryReportsUnreadableScript(t *testing.T) {
 	dir := htmlProject(t, map[string]string{
 		"index.html": `<!doctype html><html><body><script type="module" src="./missing.ts"></script></body></html>`,
@@ -342,8 +341,8 @@ func TestHTMLEntryPreservesSourceBytes(t *testing.T) {
 	}
 }
 
-// TestHTMLEntryRewritesAssetURLs checks the tag/attribute set Vite rewrites, and that one file
-// referenced four times is emitted once.
+// TestHTMLEntryRewritesAssetURLs checks the tag/attribute set Vite rewrites,
+// and that one file referenced four times is emitted once.
 func TestHTMLEntryRewritesAssetURLs(t *testing.T) {
 	page := `<html><body>` +
 		`<img src="./logo.png">` +
@@ -385,8 +384,7 @@ func TestHTMLEntryRewritesAssetURLs(t *testing.T) {
 	}
 }
 
-// TestHTMLEntrySharesAssetsWithModules checks that a page and a module importing the same file
-// agree on one emitted copy.
+// TestHTMLEntrySharesAssetsWithModules checks that a page and a module importing the same file agree on one copy.
 func TestHTMLEntrySharesAssetsWithModules(t *testing.T) {
 	dir := htmlProject(t, map[string]string{
 		"index.html": `<html><body><img src="./logo.png"><script type="module" src="./main.ts"></script></body></html>`,
@@ -420,7 +418,8 @@ func TestHTMLEntrySharesAssetsWithModules(t *testing.T) {
 	}
 }
 
-// TestHTMLEntryDefaultsToAppMode checks that a page needs no explicit mode: a website bundles its scripts instead of emitting one file per module.
+// TestHTMLEntryDefaultsToAppMode checks that a page needs no explicit mode:
+// a website bundles its scripts instead of emitting one file per module.
 func TestHTMLEntryDefaultsToAppMode(t *testing.T) {
 	dir := htmlProject(t, map[string]string{
 		"index.html": `<html><body><script type="module" src="./main.ts"></script></body></html>`,
@@ -471,8 +470,9 @@ func TestHTMLEntryHandlesSelfClosingTags(t *testing.T) {
 	}
 }
 
-// TestHTMLEntryUsesAssetLayout checks the Vite layout a page build defaults to: scripts, chunks, and
-// assets under assets/ with a content hash, pages keeping their own directory, and no source mirror.
+// TestHTMLEntryUsesAssetLayout checks the Vite layout a page build defaults to: scripts, chunks,
+// and assets under assets/ with a content hash, pages keeping their own directory,
+// and no source mirror.
 func TestHTMLEntryUsesAssetLayout(t *testing.T) {
 	dir := htmlProject(t, map[string]string{
 		"index.html":       `<html><body><img src="./logo.png"><script type="module" src="./src/main.ts"></script></body></html>`,
@@ -527,8 +527,8 @@ func TestHTMLEntryKeepsExplicitPatterns(t *testing.T) {
 	}
 }
 
-// TestHTMLEntryLinksImportedCSS checks that CSS an entry imports reaches the page, since the
-// stylesheet has no tag of its own.
+// TestHTMLEntryLinksImportedCSS checks that CSS an entry imports reaches the page,
+// since the stylesheet has no tag of its own.
 func TestHTMLEntryLinksImportedCSS(t *testing.T) {
 	dir := htmlProject(t, map[string]string{
 		"index.html": `<html><head><title>t</title></head><body><script type="module" src="./main.ts"></script></body></html>`,
@@ -587,8 +587,8 @@ func TestHTMLEntryIndentsInjectedLink(t *testing.T) {
 	}
 }
 
-// TestHTMLEntrySingleFileKeepsCSSBesideBundle checks that a single-file page build writes the CSS
-// its script imported into the bundle's own directory, not beside the page.
+// TestHTMLEntrySingleFileKeepsCSSBesideBundle checks that a single-file page build writes CSS beside the bundle.
+// The stylesheet its script imported must not land next to the page.
 func TestHTMLEntrySingleFileKeepsCSSBesideBundle(t *testing.T) {
 	dir := htmlProject(t, map[string]string{
 		"index.html": `<html><head></head><body><script type="module" src="./main.ts"></script></body></html>`,

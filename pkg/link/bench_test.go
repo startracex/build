@@ -35,8 +35,8 @@ func linkBenchGraph(n int) (map[string]Module, string) {
 	return mods, entry
 }
 
-// BenchmarkLinkNoCache measures one Link call that probes the file system for every module, which is
-// what a split build repeated for each file it links.
+// BenchmarkLinkNoCache measures one Link call that probes the file system for every module,
+// which is what a split build repeated for each file it links.
 func BenchmarkLinkNoCache(b *testing.B) { benchmarkLink(b, false) }
 
 // BenchmarkLinkCache measures the same call reusing the lookups of the previous one.

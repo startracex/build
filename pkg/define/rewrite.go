@@ -9,7 +9,8 @@ import (
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
-// rewrite collects the define and drop edits for one module; edits never overlap because a dropped subtree is not revisited.
+// rewrite collects the define and drop edits for one module;
+// edits never overlap because a dropped subtree is not revisited.
 func rewrite(src string, rules map[string]rule, dropConsole, dropDebugger bool) []sourcemap.Edit {
 	file := jsedit.ParseEmittedJS(src)
 	if file.Statements == nil {
@@ -32,7 +33,8 @@ type rewriter struct {
 	rules map[string]rule
 	src   string
 	edits []sourcemap.Edit
-	// scopes is the lexical scope stack, innermost last; a define key is replaced only where no enclosing scope declares its name.
+	// scopes is the lexical scope stack, innermost last;
+	// a define key is replaced only where no enclosing scope declares its name.
 	scopes       []map[string]bool
 	dropConsole  bool
 	dropDebugger bool
@@ -107,7 +109,8 @@ func (w *rewriter) isConsoleAccess(n *ast.Node) bool {
 	return nodeText(w.src, root) == "console" && w.unbound(root)
 }
 
-// replaceWithVoid clears an in-expression console reference: the value becomes undefined, side effects are gone, and the surrounding expression still works.
+// replaceWithVoid clears an in-expression console reference:
+// the value becomes undefined, side effects are gone, and the surrounding expression still works.
 func (w *rewriter) replaceWithVoid(n *ast.Node) {
 	text := voidExpr
 	if tightPosition(n) {
@@ -140,7 +143,8 @@ func (w *rewriter) match(n *ast.Node) (rule, bool) {
 	return rule{}, false
 }
 
-// chain renders a static property chain ("process.env.NODE_ENV"), failing for optional/computed access and non-free roots.
+// chain renders a static property chain ("process.env.NODE_ENV"),
+// failing for optional/computed access and non-free roots.
 func (w *rewriter) chain(n *ast.Node) (string, bool) {
 	var parts []string
 	for cur := n; cur != nil; {
@@ -218,7 +222,8 @@ func (w *rewriter) replace(n *ast.Node, r rule) {
 	})
 }
 
-// replaceShorthand expands { __DEV__ } into { __DEV__: <value> } because replacing only the name would rename the property too.
+// replaceShorthand expands { __DEV__ } into { __DEV__: <value> },
+// because replacing only the name would rewrite the property key as well.
 func (w *rewriter) replaceShorthand(n *ast.Node) bool {
 	shorthand := n.AsShorthandPropertyAssignment()
 	if shorthand.ObjectAssignmentInitializer != nil {
@@ -248,7 +253,8 @@ func replacement(r rule) string {
 	return r.value
 }
 
-// removeStatement deletes stmt, or leaves an empty block where the grammar requires one; leading trivia goes too unless it holds a comment, which is kept.
+// removeStatement deletes stmt, or leaves an empty block where the grammar requires one;
+// leading trivia goes too unless it holds a comment, which is kept.
 func (w *rewriter) removeStatement(n *ast.Node) {
 	start := n.Pos()
 	tokenStart := jsedit.TokenStart(w.src, n)
@@ -267,7 +273,8 @@ func leadingComment(trivia string) bool {
 	return strings.Contains(trivia, "//") || strings.Contains(trivia, "/*")
 }
 
-// statementSeparator returns text that must remain at a deletion point so the next line cannot join the previous statement via automatic semicolon insertion.
+// statementSeparator returns text that must remain at a deletion point so the next line cannot join
+// the previous statement via automatic semicolon insertion.
 func statementSeparator(src string, end int) string {
 	if asiHazard(src, end) {
 		return ";"
@@ -324,7 +331,8 @@ func asiHazard(src string, end int) bool {
 	return false
 }
 
-// tightPosition reports whether a value at n binds tighter than a member, call, tag, or non-null expression, so the replacement keeps its parentheses.
+// tightPosition reports whether a value at n binds tighter than a member, call, tag, or non-null expression,
+// so the replacement keeps its parentheses.
 func tightPosition(n *ast.Node) bool {
 	parent := n.Parent
 	if parent == nil {
@@ -361,7 +369,8 @@ func requiresStatementSlot(n *ast.Node) bool {
 	return false
 }
 
-// isReferencePosition reports whether n is read as a value; property keys, declaration names, labels, and import specifiers are not references.
+// isReferencePosition reports whether n is read as a value;
+// property keys, declaration names, labels, and import specifiers are not references.
 func isReferencePosition(n *ast.Node) bool {
 	parent := n.Parent
 	if parent == nil {
@@ -383,7 +392,8 @@ func isReferencePosition(n *ast.Node) bool {
 	return !isDeclarationName(parent, n)
 }
 
-// isDeclarationName reports whether parent stores n as its name; an initializer or default is a reference, so node position decides.
+// isDeclarationName reports whether parent stores n as its name;
+// an initializer or default is a reference, so node position decides.
 func isDeclarationName(parent, n *ast.Node) bool {
 	switch parent.Kind {
 	case ast.KindVariableDeclaration, ast.KindParameter, ast.KindBindingElement,

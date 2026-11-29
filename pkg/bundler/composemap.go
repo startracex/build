@@ -6,9 +6,9 @@ import (
 	"github.com/startracex/build/pkg/sourcemap"
 )
 
-// composeAppSourceMap composes the emitted text back to its sources. linkedMaps is the result of the
-// link that produced js, passed in rather than read from the emitter so callers can compose while
-// another chunk is still linking.
+// composeAppSourceMap composes the emitted text back to its sources.
+// linkedMaps is the result of the link that produced js,
+// passed in rather than read from the emitter so callers can compose while another chunk is still linking.
 func (b *emitter) composeAppSourceMap(js, file string, linkedMaps map[string]*sourcemap.Map) *sourcemap.Map {
 	var paths []string
 	for id := range b.units.Iterator() {

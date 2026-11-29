@@ -8,8 +8,8 @@ import (
 	"github.com/startracex/tsgo/pkg/vfs/vfstest"
 )
 
-// readCountFS counts the file reads a link call makes, so a test can tell whether the second call
-// probed the file system again.
+// readCountFS counts the file reads a link call makes,
+// so a test can tell whether the second call probed the file system again.
 type readCountFS struct {
 	vfs.FS
 	reads int
@@ -20,8 +20,9 @@ func (f *readCountFS) ReadFile(path tspath.RootedFilePath) (string, bool) {
 	return f.FS.ReadFile(path)
 }
 
-// A split build links several files from one graph, and side-effect pruning reads package.json for
-// every module. The cache has to turn that into one lookup per module for the whole build.
+// A split build links several files from one graph,
+// and side-effect pruning reads package.json for every module.
+// The cache has to turn that into one lookup per module for the whole build.
 func TestCacheSkipsSecondLookup(t *testing.T) {
 	fsys := &readCountFS{FS: vfstest.FromMap(map[string]string{
 		"/proj/package.json": `{"name":"proj","sideEffects":false}`,
@@ -50,8 +51,8 @@ func TestCacheSkipsSecondLookup(t *testing.T) {
 	}
 }
 
-// Files in one directory share the package.json lookup, since the walk starts there, while a
-// "sideEffects" array still decides each file on its own.
+// Files in one directory share the package.json lookup, since the walk starts there,
+// while a "sideEffects" array still decides each file on its own.
 func TestCacheKeysSideEffectsByDirectory(t *testing.T) {
 	fsys := &readCountFS{FS: vfstest.FromMap(map[string]string{
 		"/proj/package.json": `{"name":"proj","sideEffects":["./src/keep.js"]}`,

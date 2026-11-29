@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-// TestFieldEditsDoNotShareState guards the copy-on-write contract: two outputs retarget the same module map, so an edit must never leak into the map it started from.
+// TestFieldEditsDoNotShareState guards the copy-on-write contract:
+// two outputs retarget the same module map, so an edit must never leak into the map it started from.
 func TestFieldEditsDoNotShareState(t *testing.T) {
 	base := testMap("out.js", "in.ts", "src", []mapPointCol{
 		{genLine: 0, genCol: 0, source: 0, srcLine: 0, srcCol: 0},
@@ -39,7 +40,8 @@ func TestFieldEditsDoNotShareState(t *testing.T) {
 	}
 }
 
-// TestMappingsEditAfterFieldEdit guards that a mappings transform still works once a map has been switched to its decoded field form.
+// TestMappingsEditAfterFieldEdit guards that a mappings transform still works,
+// once a map has switched to its decoded field form.
 func TestMappingsEditAfterFieldEdit(t *testing.T) {
 	base := testMap("out.js", "in.ts", "src", []mapPointCol{
 		{genLine: 0, genCol: 0, source: 0, srcLine: 0, srcCol: 0},
@@ -79,7 +81,8 @@ func TestApplySourceMapConfigDropsContent(t *testing.T) {
 }
 
 // TestFieldEditKeepsUnknownKeys guards why the decoded form is an open object rather than a struct:
-// a map written by another tool carries keys this package never reads, and re-encoding has to carry them through untouched.
+// a map written by another tool carries keys this package never reads,
+// and re-encoding has to carry them through untouched.
 // A struct would silently drop every one of them.
 func TestFieldEditKeepsUnknownKeys(t *testing.T) {
 	text := `{"version":3,"file":"out.js","sources":["in.ts"],"names":[],"mappings":"AAAA",` +

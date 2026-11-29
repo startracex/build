@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// TestEncodeMappingsColKeepsUnmappedSegments guards segments that mark generated-only code: they have
-// one field and must not be re-encoded as mapped segments with source -1.
+// TestEncodeMappingsColKeepsUnmappedSegments guards segments that mark generated-only code:
+// they have one field and must not be re-encoded as mapped segments with source -1.
 func TestEncodeMappingsColKeepsUnmappedSegments(t *testing.T) {
 	mappings := "AAAA,E"
 	points := decodeAllPoints(mappings)
@@ -53,8 +53,8 @@ func TestRemapEditsKeepsUnmappedSegments(t *testing.T) {
 }
 
 // TestIndexMapIsNotRewritten guards an index map (sections) against a transform that cannot apply to it:
-// the spec allows mappings or sections, never both, so inventing a top-level mappings here would make
-// every consumer read the empty regular map and drop the sections.
+// the spec allows mappings or sections, never both,
+// so inventing a top-level mappings here would make every consumer read the empty regular map and drop the sections.
 func TestIndexMapIsNotRewritten(t *testing.T) {
 	text := `{"version":3,"sections":[{"offset":{"line":0,"column":0},"map":{"version":3,"sources":["a.ts"],"mappings":"AAAA"}}]}`
 	m, err := ParseMap(text)
@@ -74,8 +74,8 @@ func TestIndexMapIsNotRewritten(t *testing.T) {
 	}
 }
 
-// TestRemapEditsPreservesMapFields guards that a mappings-only rewrite keeps sourceRoot and does not
-// invent a null names array.
+// TestRemapEditsPreservesMapFields guards that a mappings-only rewrite keeps sourceRoot,
+// and never invents a null names array.
 func TestRemapEditsPreservesMapFields(t *testing.T) {
 	text := `{"version":3,"file":"out.js","sourceRoot":"root","sources":["in.ts"],"mappings":"AAAA","sourcesContent":["src"]}`
 	m, err := ParseMap(text)
@@ -98,8 +98,8 @@ func TestRemapEditsPreservesMapFields(t *testing.T) {
 	}
 }
 
-// TestDropLeadingLinesKeepsState guards re-encoding after dropping lines: source deltas stay relative
-// to the dropped prefix, and unmapped segments survive.
+// TestDropLeadingLinesKeepsState guards re-encoding after dropping lines:
+// source deltas stay relative to the dropped prefix, and unmapped segments survive.
 func TestDropLeadingLinesKeepsState(t *testing.T) {
 	m := testMap("out.js", "in.ts", "src", []mapPointCol{
 		{genLine: 0, genCol: 0, source: 0, srcLine: 0, srcCol: 0},
@@ -167,8 +167,9 @@ func TestOffsetLinesKeepsUnrelatedJSON(t *testing.T) {
 	}
 }
 
-// TestMappingsSpliceIgnoresStringValues guards the JSON scanner: a value that reads "mappings" is not
-// a key, and the fast path still splices without re-encoding other content.
+// TestMappingsSpliceIgnoresStringValues guards the JSON scanner:
+// a value that reads "mappings" is not a key,
+// and the fast path still splices without re-encoding other content.
 func TestMappingsSpliceIgnoresStringValues(t *testing.T) {
 	text := "{\n  \"file\": \"mappings\",\n  \"mappings\": \"AAAA\",\n  \"sourcesContent\": [\"<\"]\n}"
 	m, err := ParseMap(text)
@@ -250,8 +251,8 @@ func TestComposeColumns(t *testing.T) {
 	}
 }
 
-// TestComposeLinkedSections guards the linked map: marker lines are skipped and identity lines follow
-// the module source in order.
+// TestComposeLinkedSections guards the linked map:
+// marker lines are skipped and identity lines follow the module source in order.
 func TestComposeLinkedSections(t *testing.T) {
 	js := "// a.ts\na1();\n\n// b.ts\nb1();\n"
 	m := ComposeLinked(nil, js, "bundle.js", []ModuleMap{
@@ -309,8 +310,8 @@ func TestMalformedMappingsDoNotHang(t *testing.T) {
 	}
 }
 
-// TestComposeKeepsGeneratedOnlySegments guards that generated-only positions stay unmapped instead
-// of being claimed by an earlier segment.
+// TestComposeKeepsGeneratedOnlySegments guards that generated-only positions stay unmapped,
+// instead of being claimed by an earlier segment.
 func TestComposeKeepsGeneratedOnlySegments(t *testing.T) {
 	outer := testMap("out.js", "in.ts", "src", []mapPointCol{
 		{genLine: 0, genCol: 0, source: 0, srcLine: 0, srcCol: 0},

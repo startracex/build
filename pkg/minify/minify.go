@@ -1,11 +1,9 @@
-// Package minify shrinks emitted JavaScript: it drops trivia, prunes dead and
-// redundant syntax, and renames local bindings.
-//
-// The pipeline follows terser and oxc-minify. Every pass parses the current text
-// so it works on real positions, and the compress passes repeat to a fixed point
-// because a fold can expose another. The last pass prints from the token stream,
-// which keeps string, regular-expression, and template contents byte for byte
-// and avoids the precedence bookkeeping a full re-printer would need.
+// Package minify shrinks emitted JavaScript: it drops trivia, prunes dead and redundant syntax,
+// and renames local bindings. The pipeline follows terser and oxc-minify.
+// Every pass parses the current text so it works on real positions,
+// and the compress passes repeat to a fixed point because a fold can expose another.
+// The last pass prints from the token stream, which keeps string, regular-expression,
+// and template contents byte for byte and avoids the precedence bookkeeping a full re-printer would need.
 package minify
 
 import (
@@ -32,8 +30,8 @@ type Options struct {
 // Result is the minified text and a map from it back to the input text.
 type Result struct {
 	Code string
-	// Map is nil when Code equals the input. Its one source is a placeholder, so the map is meant to be
-	// composed with the map of the input rather than consumed alone.
+	// Map is nil when Code equals the input. Its one source is a placeholder,
+	// so the map is meant to be composed with the map of the input rather than consumed alone.
 	Map *sourcemap.Map
 }
 
@@ -41,7 +39,7 @@ type Result struct {
 const maxCompressPasses = 8
 
 // Minify parses src as JavaScript and returns its compact form.
-// JSX output is rejected so callers must transform JSX before minifying.
+// JSX in the input is rejected, so callers must transform it before minifying.
 func Minify(src string, opts Options) (Result, error) {
 	if strings.TrimSpace(src) == "" {
 		return Result{Code: src}, nil
@@ -123,8 +121,8 @@ func applyStage(src string, edits []sourcemap.Edit) (string, error) {
 	return next, nil
 }
 
-// stage is one edit pass; source is the text the edits apply to. cursor and delta
-// cache the walk, because positions are mapped in increasing order.
+// stage is one edit pass; source is the text the edits apply to. cursor and delta cache the walk,
+// because positions are mapped in increasing order.
 type stage struct {
 	source string
 	edits  []sourcemap.Edit

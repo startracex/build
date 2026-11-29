@@ -139,7 +139,8 @@ export const out = tiny.x;
 	assertMappedTo(t, dep, parsed, "const tiny", "export const tiny")
 }
 
-// TestAppBundleKeepsTreeShakingOfMinifiedDependency checks that minified text stays while unused exports and properties go.
+// TestAppBundleKeepsTreeShakingOfMinifiedDependency checks that minified text stays,
+// while unused exports and properties go.
 func TestAppBundleKeepsTreeShakingOfMinifiedDependency(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), `import { tiny } from "mini-pkg";
@@ -162,7 +163,8 @@ export const out = tiny.x;
 	}
 }
 
-// TestAppBundleSeparatesStatements checks that bodies without a trailing semicolon do not swallow the next parenthesized body.
+// TestAppBundleSeparatesStatements checks that bodies without a trailing semicolon keep their boundary.
+// The next parenthesized body must not be swallowed.
 func TestAppBundleSeparatesStatements(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), `import { first } from "./first.js";

@@ -10,8 +10,9 @@ import (
 	"github.com/startracex/tsgo/pkg/vfs/vfstest"
 )
 
-// One build can give the same asset two different names and public paths. Each bundle has to carry
-// its own output's URL, and each output has to write the file its bundle points at.
+// One build can give the same asset two different names and public paths.
+// Each bundle has to carry its own output's URL,
+// and each output has to write the file its bundle points at.
 func TestAssetsRenderPerOutput(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "icon.svg"), `<svg xmlns="http://www.w3.org/2000/svg"/>`)
@@ -38,8 +39,8 @@ export const src = icon;
 	if !strings.Contains(second, `"./icon-`) || strings.Contains(second, "/cdn/") {
 		t.Fatalf("second output kept another output's URL:\n%s", second)
 	}
-	// A bundle that names a file the build never wrote is worse than either name, so each output
-	// writes the copy its own bundle points at.
+	// A bundle that names a file the build never wrote is worse than either name,
+	// so each output writes the copy its own bundle points at.
 	var patternNamed, defaultNamed int
 	for _, f := range result.Files {
 		p := filepath.ToSlash(f.Path)
@@ -57,8 +58,8 @@ export const src = icon;
 	}
 }
 
-// Two outputs that share a directory and a name pattern render one asset to one path. Both bundles
-// point at that copy, so the file set carries it once rather than once per output.
+// Two outputs that share a directory and a name pattern render one asset to one path.
+// Both bundles point at that copy, so the file set carries it once rather than once per output.
 func TestSharedAssetWrittenOnce(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "icon.svg"), `<svg xmlns="http://www.w3.org/2000/svg"/>`)
@@ -95,13 +96,14 @@ export const src = icon;
 	}
 }
 
-// Two outputs that put different bytes at one path cannot both be honored. The writer would keep
-// the last copy and drop the other output's file, so the build refuses the configuration.
+// Two outputs that put different bytes at one path cannot both be honored.
+// The writer would keep the last copy and drop the other output's file,
+// so the build refuses the configuration.
 func TestConflictingOutputsRejected(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "icon.svg"), `<svg xmlns="http://www.w3.org/2000/svg"/>`)
-	// The public path reaches the bundle through the asset URL, so the two outputs disagree about
-	// what belongs at out/index.js.
+	// The public path reaches the bundle through the asset URL,
+	// so the two outputs disagree about what belongs at out/index.js.
 	writeFile(t, filepath.Join(dir, "index.ts"), `import icon from "./icon.svg?url";
 export const src = icon;
 `)
@@ -122,8 +124,8 @@ export const src = icon;
 	}
 }
 
-// Declarations belong to the output that asks for them, so an output without them must not gain a
-// .d.ts from another output's pass.
+// Declarations belong to the output that asks for them.
+// An output without them must not gain a .d.ts file from another output's pass.
 func TestDeclarationsFollowEachOutput(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), "export const value: number = 1;\n")
@@ -178,8 +180,8 @@ export const src = icon;
 	}
 }
 
-// A page is written under the first output's root, so it has to link to that output's files rather
-// than to whichever output published last.
+// A page is written under the first output's root,
+// so it has to link to that output's files rather than to whichever output published last.
 func TestPageLinksFirstOutput(t *testing.T) {
 	dir := htmlProject(t, map[string]string{
 		"index.html": `<!doctype html><html><body><script type="module" src="./main.ts"></script></body></html>`,

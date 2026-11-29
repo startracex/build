@@ -8,13 +8,17 @@ import (
 	"github.com/startracex/tsgo/pkg/vfs"
 )
 
-// realpathFS retries a failed probe through the path's target: Windows refuses untrusted mount points, and a package manager can leave dependency directories as unreadable reparse points whose link target stays readable. A non-OS base FS does its own resolution, so Realpath answers instead.
+// realpathFS retries a failed probe through the path's target:
+// Windows refuses untrusted mount points,
+// and a package manager can leave dependency directories as unreadable reparse points whose link target stays readable.
+// A non-OS base FS does its own resolution, so Realpath answers instead.
 type realpathFS struct {
 	vfs.FS
 	native bool
 	cache  sync.Map // rooted path string -> tspath.RootedPath
-	// dirs caches the canonical form of a directory. A reparse point is a directory, so resolving one
-	// per directory serves every file under it, while resolving per file walks every component again.
+	// dirs caches the canonical form of a directory. A reparse point is a directory,
+	// so resolving one per directory serves every file under it,
+	// while resolving per file walks every component again.
 	dirs sync.Map // native directory -> canonical directory
 }
 
@@ -43,10 +47,10 @@ func (f *realpathFS) real(p tspath.RootedPath) (tspath.RootedPath, bool) {
 	return target, target != p
 }
 
-// realNative returns the target of a native absolute path, or the path itself when unresolved. The
-// directory is resolved through links and the file name is kept, because a reparse point the file
-// system refuses to traverse is a directory: resolving one per directory costs far less than walking
-// every component of every resolved file.
+// realNative returns the target of a native absolute path, or the path itself when unresolved.
+// The directory is resolved through links and the file name is kept,
+// because a reparse point the file system refuses to traverse is a directory:
+// resolving one per directory costs far less than walking every component of every resolved file.
 func (f *realpathFS) realNative(path string) string {
 	dir, base := filepath.Dir(path), filepath.Base(path)
 	canonical := f.realDir(dir)

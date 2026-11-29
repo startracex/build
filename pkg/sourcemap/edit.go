@@ -7,18 +7,21 @@ import (
 	"strings"
 )
 
-// Edit is a byte-range replacement in a generated file. The same edits drive both the rewritten text
-// and its map, so the type and the rules for a valid list live here: ApplyEdits builds the new text
-// and RemapEdits moves the mappings, and both reject the same malformed lists.
+// Edit is a byte-range replacement in a generated file.
+// The same edits drive both the rewritten text and its map,
+// so the type and the rules for a valid list live here:
+// ApplyEdits builds the new text and RemapEdits moves the mappings,
+// and both reject the same malformed lists.
 type Edit struct {
 	Start int
 	End   int
 	Text  string
 }
 
-// ApplyEdits applies ordered, non-overlapping edits to src. The list is sorted in place first, so
-// callers may pass edits in any order; malformed ranges are an error. Ties keep their written order,
-// so two insertions at one offset both land, in the order the caller appended them.
+// ApplyEdits applies ordered, non-overlapping edits to src. The list is sorted in place first,
+// so callers may pass edits in any order; malformed ranges are an error.
+// Ties keep their written order, so two insertions at one offset both land,
+// in the order the caller appended them.
 func ApplyEdits(src string, edits []Edit) (string, error) {
 	slices.SortStableFunc(edits, func(a, b Edit) int {
 		if a.Start != b.Start {

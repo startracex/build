@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-// TestMarshalMapKeepsV1Encoding checks the v2 encoder matches v1: sorted keys, escaped HTML/JS, and U+FFFD for invalid UTF-8.
+// TestMarshalMapKeepsV1Encoding checks the v2 encoder matches v1:
+// sorted keys, escaped HTML/JS, and U+FFFD for invalid UTF-8.
 func TestMarshalMapKeepsV1Encoding(t *testing.T) {
 	got, err := marshalMap(map[string]any{
 		"b": "x<y>&z",

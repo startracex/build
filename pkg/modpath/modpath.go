@@ -19,7 +19,8 @@ func ModuleID(path string) string {
 
 // NodeModulesRel returns the path of abs inside its package, using the innermost node_modules directory.
 // The last match wins because package managers nest stores (node_modules/.pnpm/<pkg>@<version>/node_modules/<pkg>).
-// Comparison ignores case (Windows/macOS) and drops query or fragment so a cache-busting suffix cannot reach an output name.
+// Comparison ignores case (Windows/macOS) and drops query or fragment so a cache-busting suffix
+// cannot reach an output name.
 func NodeModulesRel(abs string) (string, bool) {
 	if abs == "" {
 		return "", false
@@ -51,7 +52,8 @@ func AbsPath(cwd, path string) (string, error) {
 	return filepath.AbsIn(cwd, path)
 }
 
-// AbsFile resolves path to a clean absolute path and asks fs whether it is a file, resolving relative paths against cwd.
+// AbsFile resolves path to a clean absolute path and asks fs whether it is a file,
+// resolving relative paths against cwd.
 // A nil FS reads the OS file system.
 func AbsFile(fs vfs.FS, cwd, path string) (string, error) {
 	abs, err := AbsPath(cwd, path)
@@ -75,7 +77,8 @@ func AbsFile(fs vfs.FS, cwd, path string) (string, error) {
 	return abs, nil
 }
 
-// ReadFile reads path through fs; a missing file reports fs.ErrNotExist so callers do not depend on fs-specific error text.
+// ReadFile reads path through fs;
+// a missing file reports fs.ErrNotExist so callers do not depend on fs-specific error text.
 // A nil FS reads the OS file system.
 func ReadFile(fs vfs.FS, path string) ([]byte, error) {
 	if fs == nil {

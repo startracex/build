@@ -13,7 +13,8 @@ type ModuleMap struct {
 	JSMap    *Map   // transpile source map (may be nil)
 }
 
-// Compose chains two source maps: inner maps current text to an intermediate one (a plugin transform), outer maps that to the original (the transpile).
+// Compose chains two source maps:
+// inner maps current text to an intermediate one (a plugin transform), outer maps that to the original (the transpile).
 // The result maps current text straight to the original, keeping a usable map after a plugin rewrite.
 func Compose(outer, inner *Map, fallbackContent string) *Map {
 	if outer.IsZero() || inner.IsZero() {
@@ -61,9 +62,9 @@ func Compose(outer, inner *Map, fallbackContent string) *Map {
 				genCol:  s.genCol,
 				source:  out,
 				srcLine: orig.srcLine,
-				// Carry the inner column offset into the outer segment. A plugin map that
-				// disagrees with the transpile map can push this below zero, which no
-				// consumer accepts, so it is clamped.
+				// Carry the inner column offset into the outer segment.
+				// A plugin map that disagrees with the transpile map can push this below zero,
+				// which no consumer accepts, so it is clamped.
 				srcCol: max(orig.srcCol+s.srcCol-orig.genCol, 0),
 			})
 			mapped++
@@ -121,7 +122,8 @@ func ComposeLinked(fs vfs.FS, js, fileName string, modules []ModuleMap) *Map {
 		byDisplay[strings.ReplaceAll(m.Display, "\\", "/")] = m
 	}
 
-	// Only the current section's map is kept decoded: a bundle can hold hundreds of modules, and their segments are needed for one section at a time.
+	// Only the current section's map is kept decoded:
+	// a bundle can hold hundreds of modules, and their segments are needed for one section at a time.
 	var currentMap *decodedMap
 	// contentCache avoids re-reading a file for every line of a module without an original text.
 	contentCache := map[string]string{}
@@ -165,7 +167,8 @@ func ComposeLinked(fs vfs.FS, js, fileName string, modules []ModuleMap) *Map {
 		points = append(points, mapPointCol{genLine: genLine, genCol: 0, source: si, srcLine: srcLineInSection, srcCol: 0})
 	}
 
-	// sourceName picks the name a transpile map's source contributes to the bundle map. A map for one module describes that module, so its display path keeps the bundle's sources consistent.
+	// sourceName picks the name a transpile map's source contributes to the bundle map.
+	// A map for one module describes that module, so its display path keeps the bundle's sources consistent.
 	sourceName := func(dm *decodedMap, srcIdx int) string {
 		if len(dm.sources) > 1 && srcIdx >= 0 && srcIdx < len(dm.sources) {
 			return dm.sources[srcIdx]

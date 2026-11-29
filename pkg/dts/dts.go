@@ -32,21 +32,26 @@ type Emit struct {
 
 // Options configures program-level declaration emit.
 type Options struct {
-	// CompilerOptions carries the tsconfig options affecting declaration output and type checking: target, JSX, strict family, "lib", "types", "paths", "moduleResolution", decorator settings, and declaration maps; declaration-only switches are always set by this package.
+	// CompilerOptions carries the tsconfig options affecting declaration output and type checking:
+	// target, JSX, strict family, "lib", "types", "paths", "moduleResolution", decorator settings, and declaration maps;
+	// declaration-only switches are always set by this package.
 	CompilerOptions *core.CompilerOptions
-	// BaseURL stands in for the removed tsconfig "baseUrl" option so bare specifiers still resolve against the project root as in TypeScript 5.
+	// BaseURL stands in for the removed tsconfig "baseUrl" option so bare specifiers still resolve
+	// against the project root as in TypeScript 5.
 	BaseURL resolve.BaseURLFallback
 	// FS reads the program sources. Nil uses the OS file system.
 	FS vfs.FS
 	// CWD resolves relative paths; empty falls back to the process working directory.
 	CWD string
 	// RootDir is the source root for declaration paths; empty falls back to the common directory of absPaths.
-	RootDir          string
+	RootDir string
+	// CustomConditions adds package.json "exports" conditions to declaration resolution.
 	CustomConditions []string
 	SingleThread     bool
 }
 
-// declarationCompilerOptions honours tsconfig type-checking and inference options and always sets the declaration-only switches.
+// declarationCompilerOptions honours tsconfig type-checking and inference options and always sets
+// the declaration-only switches.
 func declarationCompilerOptions(opts Options) *core.CompilerOptions {
 	compilerOpts := &core.CompilerOptions{
 		Declaration:          core.TSTrue,
@@ -72,7 +77,8 @@ func declarationCompilerOptions(opts Options) *core.CompilerOptions {
 	compilerOpts.Target = src.Target
 	compilerOpts.Jsx = src.Jsx
 	compilerOpts.DeclarationMap = src.DeclarationMap
-	// Declaration emit reads shared syntax switches but not JavaScript-only ones: comments and line endings are not rewritten, and no helper is emitted.
+	// Declaration emit reads shared syntax switches but not JavaScript-only ones:
+	// comments and line endings are not rewritten, and no helper is emitted.
 	compileropts.SyntaxFrom(src).Apply(compilerOpts)
 	compileropts.TypesFrom(src).Apply(compilerOpts)
 	compileropts.ResolutionFrom(src, opts.BaseURL).Apply(compilerOpts)
@@ -119,8 +125,8 @@ func EmitProgram(ctx context.Context, absPaths []string, opts Options) (map[stri
 	}
 
 	out := map[string]Emit{}
-	// Emit runs its WriteFile callback on several goroutines unless SingleThread is set, so the map is
-	// guarded rather than depending on the option.
+	// Emit runs its WriteFile callback on several goroutines unless SingleThread is set,
+	// so the map is guarded rather than depending on the option.
 	var mu sync.Mutex
 	result := program.Emit(ctx, compiler.EmitOptions{
 		EmitOnly:  compiler.EmitOnlyDts,
@@ -154,7 +160,7 @@ func EmitProgram(ctx context.Context, absPaths []string, opts Options) (map[stri
 	return out, nil
 }
 
-// Key normalizes a filesystem path for declaration emit maps.
+// Key normalizes a path for declaration emit maps, lowercasing it on Windows to match case-insensitive lookups.
 func Key(path string) string {
 	// The compiler reports absolute paths; only a relative one needs the working directory, which a wasm build may lack.
 	abs := filepath.FromSlash(path)
@@ -170,7 +176,7 @@ func Key(path string) string {
 	return id
 }
 
-// ErrorFromDiagnostics formats TypeScript diagnostics as an error.
+// ErrorFromDiagnostics formats the error-category diagnostics as one error, or returns nil when there are none.
 func ErrorFromDiagnostics(path, src string, diags []*ast.Diagnostic) error {
 	var b strings.Builder
 	n := 0

@@ -117,8 +117,8 @@ func TestCLILibraryMode(t *testing.T) {
 	}
 }
 
-// findOutputPrefix returns the first file under root whose name starts with prefix; page builds hash
-// their file names, so a test cannot spell one out.
+// findOutputPrefix returns the first file under root whose name starts with prefix;
+// page builds hash their file names, so a test cannot spell one out.
 func findOutputPrefix(t *testing.T, root, prefix string) string {
 	t.Helper()
 	var found string
@@ -775,8 +775,8 @@ func TestCLIOptionsAfterEntry(t *testing.T) {
 	}
 }
 
-// TestHoistFlagsKeepsOrder checks the two orders that matter: options stay in the order written, since
-// repeated output paths are aligned from the right, and so do entries.
+// TestHoistFlagsKeepsOrder checks the two orders that matter: options stay in the order written,
+// since repeated output paths are aligned from the right, and so do entries.
 func TestHoistFlagsKeepsOrder(t *testing.T) {
 	flags := []cli.Flag{
 		&cli.StringSliceFlag{Name: "out-dir", Aliases: []string{"d", "outDir"}},
@@ -814,7 +814,6 @@ func TestCLIHTMLEntryInfersAppMode(t *testing.T) {
 	}
 }
 
-// TestCLIHTMLEntryAppDir checks that --mode app bundles each script into the assets directory.
 func TestCLIHTMLEntryAppDir(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
@@ -1607,7 +1606,6 @@ export const local: T = { name: "x" };
 	}
 }
 
-// TestCLIRootDirFlagOverridesTSConfig checks that --root-dir wins over tsconfig's rootDir.
 func TestCLIRootDirFlagOverridesTSConfig(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
@@ -1642,7 +1640,6 @@ func TestCLIRootDirFlagOverridesTSConfig(t *testing.T) {
 	}
 }
 
-// TestCLIConditionsAffectDeclarations checks that --conditions applies to declaration emit too.
 func TestCLIConditionsAffectDeclarations(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), "import { value } from \"pkg\";\nexport const n = value;\n")
@@ -1885,7 +1882,8 @@ func TestCLIAppModeSharedChunk(t *testing.T) {
 	}
 }
 
-// TestCLINamingPatterns checks --entry-file-names, --chunk-file-names and --asset-file-names together, including relative imports.
+// TestCLINamingPatterns checks --entry-file-names, --chunk-file-names and --asset-file-names together,
+// including relative imports.
 func TestCLINamingPatterns(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")

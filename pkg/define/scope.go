@@ -4,7 +4,8 @@ import (
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
-// scopeNames returns the bindings a node introduces, or nil when it opens no scope, so defines can skip shadowed identifiers.
+// scopeNames returns the bindings a node introduces, or nil when it opens no scope,
+// so defines can skip shadowed identifiers.
 func scopeNames(src string, n *ast.Node) map[string]bool {
 	var names map[string]bool
 	add := func(name *ast.Node) {

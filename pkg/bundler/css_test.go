@@ -30,8 +30,8 @@ func cssFiles(result *Result, ext string) []string {
 	return out
 }
 
-// TestCSSURLsAreRewritten checks that a url() the build owns points at the emitted asset, while a
-// remote URL, a root-relative path, and a data URL are left as written.
+// TestCSSURLsAreRewritten checks that a url() the build owns points at the emitted asset,
+// while a remote URL, a root-relative path, and a data URL are left as written.
 func TestCSSURLsAreRewritten(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "main.ts"), "import \"./style.css\";\nexport const v = 1;\n")
@@ -63,8 +63,8 @@ func TestCSSURLsAreRewritten(t *testing.T) {
 	}
 }
 
-// TestCSSImportIsInlined checks that a local @import is replaced by the file it names, that @charset
-// from the imported file is dropped, and that a media condition becomes a wrapper.
+// TestCSSImportIsInlined checks that a local @import is replaced by the file it names,
+// that @charset from the imported file is dropped, and that a media condition becomes a wrapper.
 func TestCSSImportIsInlined(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "main.ts"), "import \"./style.css\";\nexport const v = 1;\n")
@@ -126,8 +126,8 @@ func TestCSSImportWrapsLayerAndSupports(t *testing.T) {
 	}
 }
 
-// TestCSSImportErrors checks that an unreadable or circular @import fails the build instead of leaving
-// a URL the output cannot resolve.
+// TestCSSImportErrors checks that an unreadable or circular @import fails the build,
+// instead of leaving a URL the output cannot resolve.
 func TestCSSImportErrors(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -169,8 +169,8 @@ func TestCSSImportErrors(t *testing.T) {
 	}
 }
 
-// TestCSSCascadeOrderFollowsImports checks that the concatenation follows the module's import order
-// rather than sorting file names, since a later import has to win the cascade.
+// TestCSSCascadeOrderFollowsImports checks that the concatenation follows the module's import order,
+// not the file names, since a later import has to win the cascade.
 func TestCSSCascadeOrderFollowsImports(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "main.ts"), "import \"./z.css\";\nimport \"./a.css\";\nexport const v = 1;\n")
@@ -190,8 +190,8 @@ func TestCSSCascadeOrderFollowsImports(t *testing.T) {
 	}
 }
 
-// TestCSSURLsResolveFromSourceDir checks that a url() is read relative to the stylesheet that wrote
-// it, not to the output, so a sheet in a subdirectory can reach a sibling asset with "../".
+// TestCSSURLsResolveFromSourceDir checks that a url() is read relative to the stylesheet that wrote it,
+// not to the output, so a sheet in a subdirectory can reach a sibling asset with "../".
 func TestCSSURLsResolveFromSourceDir(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "main.ts"), "import \"./src/styles/app.css\";\nexport const v = 1;\n")
@@ -215,8 +215,8 @@ func TestCSSURLsResolveFromSourceDir(t *testing.T) {
 	}
 }
 
-// TestCSSURLsUsePublicPath checks that --public-path prefixes the assets a stylesheet points at, so a
-// sheet served from a CDN still finds them.
+// TestCSSURLsUsePublicPath checks that --public-path prefixes the assets a stylesheet points at,
+// so a sheet served from a CDN still finds them.
 func TestCSSURLsUsePublicPath(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "main.ts"), "import \"./style.css\";\nexport const v = 1;\n")
@@ -259,8 +259,8 @@ func TestCSSIsMinified(t *testing.T) {
 	}
 }
 
-// TestPageStyleBlockIsRewritten checks that a <style> body is treated as CSS: its urls are emitted and
-// rewritten, and the rest of the page keeps its bytes.
+// TestPageStyleBlockIsRewritten checks that a <style> body is treated as CSS:
+// its urls are emitted and rewritten, and the rest of the page keeps its bytes.
 func TestPageStyleBlockIsRewritten(t *testing.T) {
 	dir := htmlProject(t, map[string]string{
 		"index.html": "<html><head><style>\n  .a { background: url(./img/hero.png); }\n</style></head>" +
@@ -285,8 +285,7 @@ func TestPageStyleBlockIsRewritten(t *testing.T) {
 	}
 }
 
-// TestLibModeCSSKeepsRelativeURLs checks that a copied stylesheet points at its asset from where the
-// stylesheet itself lands.
+// TestLibModeCSSKeepsRelativeURLs checks that a copied stylesheet points at its asset from where it lands.
 func TestLibModeCSSKeepsRelativeURLs(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "main.ts"), "import \"./css/site.css\";\nexport const v = 1;\n")

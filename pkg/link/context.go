@@ -13,7 +13,9 @@ type linkContext struct {
 	opts Options
 }
 
-// chunkSpec returns the specifier from the current output file to a target chunk; both paths are relative to the output root, so a subdirectory entry uses "..", and an empty LinkingChunk means the current file is at the root.
+// chunkSpec returns the specifier from the current output file to a target chunk;
+// both paths are relative to the output root, so a subdirectory entry uses "..",
+// and an empty LinkingChunk means the current file is at the root.
 func (c *linkContext) chunkSpec(target string) string {
 	rel := target
 	if base := c.opts.LinkingChunk; base != "" {
@@ -47,8 +49,8 @@ func (c *linkContext) resolve(importer, spec string) (resolved string, external 
 	return c.opts.Resolver.Resolve(importer, spec)
 }
 
-// sideEffectsFree reports whether a module can be dropped from a side-effect-only import, through the
-// caller's cache when one is supplied.
+// sideEffectsFree reports whether a module can be dropped from a side-effect-only import,
+// through the caller's cache when one is supplied.
 func (c *linkContext) sideEffectsFree(file string) bool {
 	if c.opts.Cache != nil {
 		return c.opts.Cache.sideEffectsFree(c.opts.FS, file)

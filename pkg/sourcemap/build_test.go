@@ -11,8 +11,8 @@ func TestBuildMapEmptyIsZero(t *testing.T) {
 	}
 }
 
-// TestBuildMapRoundTripsPoints checks the document BuildMap writes: the sources name it was given, no
-// sourcesContent, and segments that decode back to the positions it was handed.
+// TestBuildMapRoundTripsPoints checks the document BuildMap writes: the sources name it was given,
+// no sourcesContent, and segments that decode back to the positions it was handed.
 func TestBuildMapRoundTripsPoints(t *testing.T) {
 	points := []Point{
 		{GenLine: 0, GenCol: 0, Source: 0, SrcLine: 0, SrcCol: 0},
@@ -42,8 +42,9 @@ func TestBuildMapRoundTripsPoints(t *testing.T) {
 	}
 }
 
-// TestBuildMapUnmappedPoint covers a negative Source: generated code with no original position has to
-// encode as a one-field segment, and the next mapped point must not inherit its column.
+// TestBuildMapUnmappedPoint covers a negative Source:
+// generated code with no original position has to encode as a one-field segment,
+// and the next mapped point must not inherit its column.
 func TestBuildMapUnmappedPoint(t *testing.T) {
 	m := BuildMap([]string{"src.ts"}, []Point{
 		{GenLine: 0, GenCol: 0, Source: 0, SrcLine: 4, SrcCol: 2},

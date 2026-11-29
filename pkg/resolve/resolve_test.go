@@ -13,7 +13,8 @@ import (
 	"github.com/startracex/tsgo/pkg/vfs/osvfs"
 )
 
-// TestResolutionCompilerOptionsUsesConditionsAsGiven checks the resolver keeps tsconfig moduleResolution and adds no platform condition.
+// TestResolutionCompilerOptionsUsesConditionsAsGiven checks that the resolver keeps tsconfig moduleResolution,
+// adding no platform condition.
 func TestResolutionCompilerOptionsUsesConditionsAsGiven(t *testing.T) {
 	src := &core.CompilerOptions{ModuleResolution: core.ModuleResolutionKindNodeNext}
 
@@ -123,8 +124,8 @@ func resolveProject(t *testing.T) (dir string, fsys *countingFS) {
 	return dir, &countingFS{FS: osvfs.FS()}
 }
 
-// TestResolveCacheSkipsSecondLookup covers the promise the cache makes: loading, chunk planning, and
-// linking ask for the same import, and only the first ask may read the file system.
+// TestResolveCacheSkipsSecondLookup covers the promise the cache makes: loading, chunk planning,
+// and linking ask for the same import, and only the first ask may read the file system.
 func TestResolveCacheSkipsSecondLookup(t *testing.T) {
 	dir, fsys := resolveProject(t)
 	res, err := New(Config{FS: fsys, CWD: dir, EntryDir: dir, Format: "esm"})
@@ -132,8 +133,8 @@ func TestResolveCacheSkipsSecondLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	importer := filepath.Join(dir, "main.ts")
-	// An asset import is the case that still probes the file system after the compiler cache, so it is
-	// the one that shows the request memo doing its job.
+	// An asset import is the case that still probes the file system after the compiler cache,
+	// so it is the one that shows the request memo doing its job.
 	for _, spec := range []string{"./util.js", "./icon.svg", "pkg"} {
 		first, external, err := res.Resolve(importer, spec)
 		if err != nil || external || first == "" {
@@ -150,8 +151,8 @@ func TestResolveCacheSkipsSecondLookup(t *testing.T) {
 	}
 }
 
-// TestResolveHookNotCached keeps a plugin in control: a hook may answer differently per call, so the
-// memo must not swallow the second request.
+// TestResolveHookNotCached keeps a plugin in control: a hook may answer differently per call,
+// so the memo must not swallow the second request.
 func TestResolveHookNotCached(t *testing.T) {
 	dir, fsys := resolveProject(t)
 	var calls atomic.Int64
@@ -179,9 +180,10 @@ func TestResolveHookNotCached(t *testing.T) {
 	}
 }
 
-// TestSubpathImportStaysInternal covers a "#" specifier, which the nearest package.json "imports"
-// field maps to a file in this project. It is not a dependency, so library mode must not mark it
-// external: an external "#util" would survive into the output, where only that package can resolve it.
+// TestSubpathImportStaysInternal covers a "#" specifier,
+// which the nearest package.json "imports" field maps to a file in this project.
+// It is not a dependency, so library mode must not mark it external:
+// an external "#util" would survive into the output, where only that package can resolve it.
 func TestSubpathImportStaysInternal(t *testing.T) {
 	dir := t.TempDir()
 	write := func(rel, body string) {

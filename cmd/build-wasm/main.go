@@ -31,7 +31,8 @@ func (f *jsFileInfo) ModTime() time.Time { return f.modified }
 func (f *jsFileInfo) IsDir() bool        { return f.dir }
 func (f *jsFileInfo) Sys() any           { return nil }
 
-// jsFS adapts a JS filesystem, defaulting missing methods to neutral answers so adapters need only build-relevant operations.
+// jsFS adapts a JS filesystem,
+// defaulting missing methods to neutral answers so adapters need only build-relevant operations.
 type jsFS struct {
 	obj             js.Value
 	caseSensitivity tspath.CaseSensitivity
@@ -353,8 +354,8 @@ func hookFn(obj js.Value, name string) (js.Value, bool) {
 	return fn, true
 }
 
-// runJSInitHooks applies each plugin's init before options are parsed. The
-// returned object becomes the input for the later hooks and for the build.
+// runJSInitHooks applies each plugin's init before options are parsed.
+// The returned object becomes the input for the later hooks and for the build.
 func runJSInitHooks(value js.Value) (js.Value, error) {
 	plugins := value.Get("plugins")
 	if plugins.IsUndefined() || plugins.IsNull() || plugins.Type() != js.TypeObject {

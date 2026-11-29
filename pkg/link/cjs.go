@@ -39,7 +39,8 @@ type cjsAnalysis struct {
 	wholesaleObj bool
 }
 
-// attachCJSExports registers CommonJS exports after one parse; static shapes become locals/exports, unanalyzable ones fall back to a __commonJS wrapper.
+// attachCJSExports registers CommonJS exports after one parse;
+// static shapes become locals/exports, unanalyzable ones fall back to a __commonJS wrapper.
 func (m *esModule) attachCJSExports() {
 	if m.file == nil || hasESMModuleSyntax(m.file) {
 		return
@@ -84,9 +85,10 @@ func (m *esModule) applyCJSStatic(a cjsAnalysis) {
 	}
 }
 
-// bindCJSProp registers one statically analyzed export. A property that just re-exports a module
-// local (const x = 1; module.exports = { x }) binds to that local; any other name that is already
-// taken gets a unique key, so the emitted declaration never collides with the module's own locals.
+// bindCJSProp registers one statically analyzed export.
+// A property that just re-exports a module local (const x = 1; module.exports = { x }) binds to that local;
+// any other name that is already taken gets a unique key,
+// so the emitted declaration never collides with the module's own locals.
 func (m *esModule) bindCJSProp(name string, init *ast.Node) {
 	if exp := m.exports[name]; exp != nil && exp.local != "" {
 		if loc := m.locals[exp.local]; loc != nil && loc.cjsInit != nil && loc.cjsExportName == name {

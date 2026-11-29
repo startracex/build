@@ -9,7 +9,8 @@ import (
 )
 
 // RemapEdits rewrites generated positions in m after edits to genSource, the file the map describes.
-// Points in a deleted range are dropped, points in a replaced range move to the replacement, and later points shift by the net byte delta.
+// Points in a deleted range are dropped, points in a replaced range move to the replacement,
+// and later points shift by the net byte delta.
 func RemapEdits(m *Map, genSource string, edits []Edit) *Map {
 	if m.IsZero() || len(edits) == 0 {
 		return m
@@ -25,7 +26,9 @@ func RemapEdits(m *Map, genSource string, edits []Edit) *Map {
 	if invalidEdit(genSource, sorted) >= 0 {
 		return m
 	}
-	// The edited text is never materialized: line starts and UTF-16 columns are derived from the gaps and the replacement strings, which avoids copying a whole file per pass.
+	// The edited text is never materialized:
+	// line starts and UTF-16 columns are derived from the gaps and the replacement strings,
+	// which avoids copying a whole file per pass.
 	newStarts, pieces, ascii := newLineStarts(genSource, sorted)
 	return transformOrRewrite(m, func(mappings string) string {
 		return remapMappings(mappings, genSource, newStarts, pieces, ascii, sorted)
@@ -73,7 +76,8 @@ func newLineStarts(src string, edits []Edit) (starts []int, pieces []piece, asci
 	return starts, pieces, false
 }
 
-// appendNewlines appends the offset after every newline in chunk, whose first byte sits at base, and reports whether chunk stays ASCII.
+// appendNewlines appends the offset after every newline in chunk, whose first byte sits at base,
+// and reports whether chunk stays ASCII.
 func appendNewlines(starts []int, chunk string, base int, ascii bool) ([]int, bool) {
 	for i := 0; i < len(chunk); i++ {
 		switch c := chunk[i]; {
@@ -86,7 +90,8 @@ func appendNewlines(starts []int, chunk string, base int, ascii bool) ([]int, bo
 	return starts, ascii
 }
 
-// remapMappings decodes, maps, and re-encodes every segment in one pass. Edits are applied to non-decreasing generated offsets, so the edit cursor only moves forward.
+// remapMappings decodes, maps, and re-encodes every segment in one pass.
+// Edits are applied to non-decreasing generated offsets, so the edit cursor only moves forward.
 func remapMappings(mappings, genSource string, newStarts []int, pieces []piece, ascii bool, edits []Edit) string {
 	buf := make([]byte, 0, len(mappings))
 	cursor := editCursor{edits: edits, dropOff: -1}
@@ -243,7 +248,8 @@ func DropLeadingLines(m *Map, n int) *Map {
 	})
 }
 
-// dropLeadingMappings re-encodes mappings without their first drop lines. The decoder state still advances through dropped lines because later deltas are relative to them.
+// dropLeadingMappings re-encodes mappings without their first drop lines.
+// The decoder state still advances through dropped lines because later deltas are relative to them.
 func dropLeadingMappings(mappings string, drop int) string {
 	buf := make([]byte, 0, len(mappings))
 	genLine, genCol := 0, 0
@@ -323,7 +329,7 @@ func OffsetColumns(m *Map, n int) *Map {
 	})
 }
 
-// shiftColumns adds n to every generated column. Only the first segment of each line is rewritten, because the rest encode deltas from it.
+// Only the first segment of each line is rewritten, because the rest encode deltas from it.
 func shiftColumns(mappings string, n int) string {
 	buf := make([]byte, 0, len(mappings)+8)
 	lineStart := true
@@ -432,8 +438,8 @@ func lineEndOf(src string, start int) int {
 	return len(src)
 }
 
-// utf16Cursor converts a byte offset in the edited text to a UTF-16 column by walking the pieces
-// that text is made of. Offsets arrive in increasing order, so each byte is scanned once.
+// utf16Cursor converts a byte offset in the edited text to a UTF-16 column by walking the pieces that text is made of.
+// Offsets arrive in increasing order, so each byte is scanned once.
 type utf16Cursor struct {
 	pieces []piece
 	i      int

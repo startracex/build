@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { FSAdapter } from "./types.js";
 
-// The Go bridge passes slash-separated rooted paths; map them back to host paths (on Windows a leading slash is the current drive).
+// The Go bridge passes slash-separated rooted paths;
+// map them back to host paths (on Windows a leading slash is the current drive).
 const windows = process.platform === "win32";
 
 function toHost(p: string): string {

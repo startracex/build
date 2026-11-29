@@ -7,29 +7,37 @@ import (
 	"github.com/startracex/build/pkg/sourcemap"
 )
 
-// File is one emitted output file passed to Generate hooks. The map key
-// is the stable identity of the file and stays the original output name.
+// File is one emitted output file passed to Generate hooks.
+// The map key is the stable identity of the file and stays the original output name.
 type File struct {
-	// FileName is the final output path. Empty means the map key; set it to
-	// rename the output, and Result.Sources and Result.Manifest follow the new name.
+	// FileName is the final output path. Empty means the map key; setting it renames the output,
+	// and Result.Sources and Result.Manifest follow the new name.
 	FileName string
-	Data     string
+	// Data is the file content. A hook may replace it, and the written file carries the replacement.
+	Data string
 }
 
-// Plugin groups optional build hooks. Nil function fields are skipped.
-// Init and Generate run once: Init before options are normalized, Generate after every file is
-// emitted. Resolve, Load, and Transform run on several workers and must be safe for concurrent use.
+// Plugin groups optional build hooks. Nil function fields are skipped. Init and Generate run once:
+// Init before options are normalized, Generate after every file is emitted. Resolve, Load,
+// and Transform run on several workers and must be safe for concurrent use.
 type Plugin struct {
-	Init      func(ctx context.Context, options any) (any, error)
-	Generate  func(ctx context.Context, files map[string]File) (map[string]File, error)
-	Load      func(ctx context.Context, id string) (code string, ok bool, err error)
-	Resolve   func(ctx context.Context, source, importer string) (id string, external bool, ok bool, err error)
+	// Init adjusts build options before they are normalized; a non-nil return replaces them.
+	Init func(ctx context.Context, options any) (any, error)
+	// Generate rewrites the emitted file set once every file exists.
+	Generate func(ctx context.Context, files map[string]File) (map[string]File, error)
+	// Load supplies code for an id the build would otherwise read from disk.
+	Load func(ctx context.Context, id string) (code string, ok bool, err error)
+	// Resolve supplies an id for a specifier, or marks the specifier external.
+	Resolve func(ctx context.Context, source, importer string) (id string, external bool, ok bool, err error)
+	// Transform rewrites loaded code and may return a map from the new text to the old.
 	Transform func(ctx context.Context, code, id string) (codeOut string, mapOut *sourcemap.Map, err error)
-	Name      string
+	// Name identifies the plugin in the transform cache key,
+	// so a changed transform invalidates the entries its earlier version wrote.
+	Name string
 }
 
-// RunInit calls Init on each plugin in order. A nil return keeps the current
-// options; every non-nil return must have the same type as the input.
+// RunInit calls Init on each plugin in order. A nil return keeps the current options;
+// every non-nil return must have the same type as the input.
 func RunInit[T any](plugins []Plugin, ctx context.Context, options T) (T, error) {
 	current := options
 	for _, p := range plugins {
@@ -80,8 +88,11 @@ func RunLoad(plugins []Plugin, ctx context.Context, id string) (code string, ok 
 	return "", false, nil
 }
 
-// RunTransform runs Transform in order, chaining each returned map onto the previous one and onto prev, the map that already describes code.
-// The result maps the final text back to the original source, so the caller can use it as is rather than composing again.
+// RunTransform runs Transform in order,
+// chaining each returned map onto the previous one and onto prev,
+// the map that already describes code.
+// sourceText is the original text every map is composed against,
+// so the result maps the final text back to it and the caller needs no further compose.
 func RunTransform(plugins []Plugin, ctx context.Context, code, sourceText, id string, prev *sourcemap.Map) (string, *sourcemap.Map, error) {
 	currentMap := prev
 	for _, p := range plugins {

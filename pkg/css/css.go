@@ -1,7 +1,7 @@
 // Package css reads the URLs a stylesheet points at and minifies stylesheet text.
-// A stylesheet's url() and @import targets belong to the build, so they are resolved, hashed, and
-// rewritten the way module imports are; everything else in the file is left byte for byte, the way
-// the HTML entry rewrites only its URLs.
+// A stylesheet's url() and @import targets belong to the build, so they are resolved, hashed,
+// and rewritten the way module imports are; everything else in the file is left byte for byte,
+// the way the HTML entry rewrites only its URLs.
 package css
 
 import (
@@ -15,7 +15,7 @@ import (
 	tcss "github.com/tdewolff/parse/v2/css"
 )
 
-// Kind tells what a reference does.
+// Kind distinguishes url() references from @import targets so the build emits each differently.
 type Kind int
 
 const (
@@ -30,7 +30,7 @@ type Ref struct {
 	Kind Kind
 	// Value is the URL as written, without quotes; a query or fragment stays on it.
 	Value string
-	// Start and End bound the value inside the source, quotes included.
+	// Start and End bound the value inside the source, quotes excluded.
 	Start, End int
 	// StmtStart and StmtEnd bound the whole @import statement, semicolon included. They are zero for a url().
 	StmtStart, StmtEnd int
@@ -39,14 +39,16 @@ type Ref struct {
 	Condition string
 }
 
-// Refs lists the URLs a stylesheet points at, in source order. A value the lexer cannot hand back
-// exactly, such as one using backslash escapes, is skipped rather than rewritten.
+// Refs lists the URLs a stylesheet points at, in source order.
+// A value the lexer cannot hand back exactly, such as one using backslash escapes,
+// is skipped rather than rewritten.
 func Refs(src string) []Ref {
 	var refs []Ref
 	lexer := tcss.NewLexer(parse.NewInputString(src))
 	offset := 0
-	// pending tracks an @import whose statement has not reached its semicolon yet; valueEnd is where
-	// the URL token ends, so the condition is what follows the token rather than its closing quote.
+	// pending tracks an @import whose statement has not reached its semicolon yet;
+	// valueEnd is where the URL token ends,
+	// so the condition is what follows the token rather than its closing quote.
 	pending := -1
 	valueEnd := 0
 	for {
@@ -90,8 +92,9 @@ func Refs(src string) []Ref {
 	return refs
 }
 
-// tokenValue returns the URL a string or url() token carries, with the byte range of the value inside
-// the source. Quotes are excluded from the range, so a caller can replace the value and keep the rest.
+// tokenValue returns the URL a string or url() token carries,
+// with the byte range of the value inside the source. Quotes are excluded from the range,
+// so a caller can replace the value and keep the rest.
 func tokenValue(src string, start int, data []byte, tokenType tcss.TokenType) (string, int, int, bool) {
 	if tokenType == tcss.StringToken {
 		if len(data) < 2 {
@@ -116,8 +119,8 @@ func tokenValue(src string, start int, data []byte, tokenType tcss.TokenType) (s
 	return textValue(string(trimmed), start+open+1+lead, start+open+1+lead+len(trimmed))
 }
 
-// textValue rejects a value the lexer kept escaped, since rewriting it would need unescaping and
-// re-escaping that the build does not do.
+// textValue rejects a value the lexer kept escaped,
+// since rewriting it would need unescaping and re-escaping that the build does not do.
 func textValue(value string, start, end int) (string, int, int, bool) {
 	if strings.ContainsAny(value, "\\\n\r") {
 		return "", 0, 0, false
@@ -130,8 +133,9 @@ var (
 	minifier     *minify.M
 )
 
-// Minify shrinks a stylesheet, dropping comments, whitespace, and redundant units the way Vite's
-// CSS minifier does. An input the minifier rejects is returned unchanged with its error.
+// Minify shrinks a stylesheet, dropping comments, whitespace,
+// and redundant units the way Vite's CSS minifier does.
+// An input the minifier rejects is returned unchanged with its error.
 func Minify(src string) (string, error) {
 	minifierOnce.Do(func() {
 		minifier = minify.New()
@@ -144,8 +148,8 @@ func Minify(src string) (string, error) {
 	return out.String(), nil
 }
 
-// SplitSuffix separates a query or fragment from a URL, so the file part can be resolved and the
-// suffix put back.
+// SplitSuffix separates a query or fragment from a URL,
+// so the file part can be resolved and the suffix put back.
 func SplitSuffix(value string) (path, suffix string) {
 	if i := strings.IndexAny(value, "?#"); i >= 0 {
 		return value[:i], value[i:]
@@ -153,9 +157,9 @@ func SplitSuffix(value string) (path, suffix string) {
 	return value, ""
 }
 
-// Remote reports whether a URL points outside the build: a scheme such as https:, data:, or a
-// protocol-relative //host path. A root-relative /path is also left alone, since the build does not
-// own the server's layout.
+// Remote reports whether a URL points outside the build: a scheme such as https:, data:,
+// or a protocol-relative //host path. A root-relative /path is also left alone,
+// since the build does not own the server's layout.
 func Remote(value string) bool {
 	if value == "" || strings.HasPrefix(value, "#") || strings.HasPrefix(value, "/") {
 		return true

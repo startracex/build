@@ -6,10 +6,11 @@ import (
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
-// TestParseEmittedJSAcceptsJSX pins the grammar emitted code is read with: ScriptKindJS is the JSX
-// language variant, so JSX-preserved output becomes a real element tree instead of a relational
-// expression. A dependency bump that flipped the variant would silently corrupt every rewrite that
-// trusts these positions, so this test guards the assumption rather than the function.
+// TestParseEmittedJSAcceptsJSX pins the grammar emitted code is read with:
+// ScriptKindJS is the JSX language variant,
+// so JSX-preserved output becomes a real element tree instead of a relational expression.
+// A dependency bump that flipped the variant would silently corrupt every rewrite that trusts these positions,
+// so this test guards the assumption rather than the function.
 func TestParseEmittedJSAcceptsJSX(t *testing.T) {
 	src := `export const App = () => <div className="x">{name}</div>;`
 	file := ParseEmittedJS(src)
@@ -21,9 +22,9 @@ func TestParseEmittedJSAcceptsJSX(t *testing.T) {
 	}
 }
 
-// TestParseEmittedJSLeavesDiagnosticsToCaller records why every caller has to check: the function
-// parses with the JSX grammar and reports nothing, so TypeScript-only syntax comes back as a broken
-// tree plus diagnostics rather than as an error.
+// TestParseEmittedJSLeavesDiagnosticsToCaller records why every caller has to check:
+// the function parses with the JSX grammar and reports nothing,
+// so TypeScript-only syntax comes back as a broken tree plus diagnostics rather than as an error.
 func TestParseEmittedJSLeavesDiagnosticsToCaller(t *testing.T) {
 	file := ParseEmittedJS(`const a = <Foo>bar;`)
 	if len(file.Diagnostics()) == 0 {
@@ -34,7 +35,6 @@ func TestParseEmittedJSLeavesDiagnosticsToCaller(t *testing.T) {
 	}
 }
 
-// containsJSX reports whether n or any child is a JSX node.
 func containsJSX(n *ast.Node) bool {
 	if n == nil {
 		return false

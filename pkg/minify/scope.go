@@ -41,14 +41,13 @@ type scope struct {
 	order    []*binding
 	// funcScope marks where var declarations land: the program or a function body.
 	funcScope bool
-	// body marks the block a function body opens, where a function declaration is
-	// function-scoped rather than Annex B block-scoped.
+	// body marks the block a function body opens,
+	// where a function declaration is function-scoped rather than Annex B block-scoped.
 	body bool
 	top  bool
 }
 
-// reference is a name read at a scope, resolved once the whole file is walked so
-// a use before its declaration still binds.
+// reference is a name read at a scope, resolved after the whole file is walked so a use before its declaration binds.
 type reference struct {
 	node  *ast.Node
 	form  renameForm
@@ -68,8 +67,9 @@ type analyzer struct {
 	ok       bool
 }
 
-// analyze builds the scope tree; ok is false when the file uses syntax whose
-// bindings cannot be renamed safely, such as with or a direct eval call.
+// analyze builds the scope tree;
+// ok is false when the file uses syntax whose bindings cannot be renamed safely,
+// such as with or a direct eval call.
 func analyze(file *ast.SourceFile) (*analyzer, bool) {
 	a := &analyzer{
 		declared: map[*ast.Node]bool{},
@@ -97,8 +97,8 @@ func (a *analyzer) push(funcScope bool) {
 	a.stack = append(a.stack, s)
 }
 
-// pushBody opens the block of a function body, which is not a var target but does
-// hold the function-scoped declarations a body may contain.
+// pushBody opens the block of a function body,
+// which is not a var target but does hold the function-scoped declarations a body may contain.
 func (a *analyzer) pushBody() {
 	a.push(false)
 	a.current().body = true
@@ -264,8 +264,8 @@ func (a *analyzer) declarationScope() bool {
 	return s.funcScope || s.body
 }
 
-// visitFunction binds parameters and the body in one function scope, so a var in
-// the body shares the scope its parameters were declared in.
+// visitFunction binds parameters and the body in one function scope,
+// so a var in the body shares the scope its parameters were declared in.
 func (a *analyzer) visitFunction(n *ast.Node) {
 	a.push(true)
 	if n.Kind == ast.KindFunctionExpression {
@@ -301,7 +301,6 @@ func (a *analyzer) bindVariable(n *ast.Node, exported bool) {
 	a.bindName(n.AsVariableDeclaration().Name(), target, exported && target.top)
 }
 
-// bindName records every identifier a name node introduces.
 func (a *analyzer) bindName(name *ast.Node, s *scope, fixed bool) {
 	if name == nil || s == nil {
 		return
@@ -355,8 +354,8 @@ func (a *analyzer) reference(n *ast.Node) {
 	})
 }
 
-// writeTarget reports whether n is assigned rather than read: the left side of an
-// assignment, a ++/-- operand, or a name inside a destructuring target.
+// writeTarget reports whether n is assigned rather than read: the left side of an assignment,
+// a ++/-- operand, or a name inside a destructuring target.
 func writeTarget(n *ast.Node) bool {
 	for cur := n; cur.Parent != nil; {
 		parent := cur.Parent
@@ -388,21 +387,21 @@ func isIncDec(operator ast.Kind) bool {
 	return operator == ast.KindPlusPlusToken || operator == ast.KindMinusMinusToken
 }
 
-// hasRange rejects nodes the parser synthesized without a source position, such as
-// the implicit this parameter; they cannot be rewritten in the text.
+// hasRange rejects nodes the parser synthesized without a source position,
+// such as the implicit this parameter; they cannot be rewritten in the text.
 func hasRange(n *ast.Node) bool {
 	return n != nil && n.Pos() >= 0 && n.End() > n.Pos()
 }
 
-// inJSDoc reports a node the parser recovered from a comment. Such a node
-// describes a type rather than code, so it neither declares nor references a
-// binding, and rewriting it would edit a comment.
+// inJSDoc reports a node the parser recovered from a comment.
+// Such a node describes a type rather than code, so it neither declares nor references a binding,
+// and rewriting it would edit a comment.
 func inJSDoc(n *ast.Node) bool {
 	if n.Flags&ast.NodeFlagsJSDoc != 0 {
 		return true
 	}
-	// A @typedef or @import tag adds a declaration of its own to the statement
-	// list; emitted JavaScript has no such statement in its source text.
+	// A @typedef or @import tag adds a declaration of its own to the statement list;
+	// emitted JavaScript has no such statement in its source text.
 	return n.Kind == ast.KindJSTypeAliasDeclaration || n.Kind == ast.KindJSImportDeclaration
 }
 
@@ -434,8 +433,8 @@ func formOf(n *ast.Node) renameForm {
 		}
 	case ast.KindBindingElement:
 		element := parent.AsBindingElement()
-		// Only an object pattern pairs a key with a binding; an array element has no
-		// key to keep, and a default value is a reference rather than a key.
+		// Only an object pattern pairs a key with a binding; an array element has no key to keep,
+		// and a default value is a reference rather than a key.
 		if element.Name() == n && element.PropertyName == nil && element.DotDotDotToken == nil &&
 			parent.Parent != nil && parent.Parent.Kind == ast.KindObjectBindingPattern {
 			return formKeyValue

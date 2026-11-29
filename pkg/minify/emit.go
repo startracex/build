@@ -15,15 +15,16 @@ import (
 	"github.com/startracex/tsgo/pkg/scanner"
 )
 
-// opaque is a range the scanner must copy verbatim: regular-expression literals
-// and the template chunks around substitutions, whose whitespace is significant.
+// opaque is a range the scanner must copy verbatim:
+// regular-expression literals and the template chunks around substitutions,
+// whose whitespace is significant.
 type opaque struct {
 	start int
 	end   int
 }
 
-// print drops trivia, keeps one space where two tokens would merge, and adds the
-// semicolons that the removed line breaks used to supply.
+// print drops trivia, keeps one space where two tokens would merge,
+// and adds the semicolons that the removed line breaks used to supply.
 func print(src string, org *origin) (string, []sourcemap.Point, error) {
 	file, err := parse(src)
 	if err != nil {
@@ -114,7 +115,8 @@ func (p *printer) verbatim(o opaque) {
 	p.emit(o.start, p.src[o.start:o.end])
 }
 
-// droppable reports a ; token that a closing brace ends anyway. Tokens are scanned in order, so the cursor only moves forward.
+// droppable reports a ; token that a closing brace ends anyway.
+// Tokens are scanned in order, so the cursor only moves forward.
 func (p *printer) droppable(at int) bool {
 	for p.di < len(p.drop) && p.drop[p.di] < at {
 		p.di++
