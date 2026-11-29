@@ -10,8 +10,11 @@ import (
 	"time"
 
 	"github.com/startracex/build/pkg/bundler"
+	"github.com/startracex/build/pkg/compileropts"
+	"github.com/startracex/build/pkg/minify"
 	"github.com/startracex/build/pkg/plugin"
 	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/build/pkg/transform"
 	"github.com/startracex/tsgo/pkg/core"
 	"github.com/startracex/tsgo/pkg/tspath"
 	"github.com/startracex/tsgo/pkg/vfs"
@@ -155,12 +158,15 @@ func (f *jsFS) Realpath(path tspath.RootedPath) tspath.RootedPath {
 	return resolved
 }
 
-func stringField(obj js.Value, key string) string {
-	v := obj.Get(key)
+func stringValue(v js.Value) string {
 	if v.IsUndefined() || v.IsNull() {
 		return ""
 	}
 	return v.String()
+}
+
+func stringField(obj js.Value, key string) string {
+	return stringValue(obj.Get(key))
 }
 
 func boolField(obj js.Value, key string) bool {
@@ -211,18 +217,18 @@ func boolFieldOrNil(obj js.Value, key string) *bool {
 
 func optionsFromJS(value js.Value) (bundler.Options, error) {
 	opts := bundler.Options{
-		Entries:     stringArray(value.Get("entries")),
-		Mode:        bundler.Mode(stringField(value, "mode")),
-		RootDir:     stringField(value, "rootDir"),
-		External:    stringArray(value.Get("external")),
-		Bundle:      boolField(value, "bundle"),
-		Conditions:  stringArray(value.Get("conditions")),
-		Define:      objectStringMap(value.Get("define")),
-		Drop:        stringArray(value.Get("drop")),
-		Alias:       objectStringMap(value.Get("alias")),
-		CacheDir:    stringField(value, "cacheDir"),
-		CWD:         stringField(value, "cwd"),
-		Minify:      boolField(value, "minify"),
+		Entries:    stringArray(value.Get("entries")),
+		Mode:       bundler.Mode(stringField(value, "mode")),
+		RootDir:    stringField(value, "rootDir"),
+		External:   stringArray(value.Get("external")),
+		Bundle:     boolField(value, "bundle"),
+		Conditions: stringArray(value.Get("conditions")),
+		Define:     objectStringMap(value.Get("define")),
+		Drop:       stringArray(value.Get("drop")),
+		Alias:      objectStringMap(value.Get("alias")),
+		CacheDir:   stringField(value, "cacheDir"),
+		CWD:        stringField(value, "cwd"),
+		Minify:     boolField(value, "minify"),
 	}
 
 	if jsx := stringField(value, "jsx"); jsx != "" {
@@ -382,7 +388,7 @@ func runJSInitHooks(value js.Value) (js.Value, error) {
 	return value, nil
 }
 
-func jsBuild(_ js.Value, args []js.Value) (out any) {
+func buildFunc(_ js.Value, args []js.Value) (out any) {
 	defer func() {
 		if r := recover(); r != nil {
 			out = map[string]any{"error": fmt.Sprintf("build: %v", r)}
@@ -423,9 +429,83 @@ func objectStringMapFromGo(in map[string]string) map[string]any {
 	return out
 }
 
-var buildFunc = js.FuncOf(jsBuild)
+// transformFunc exposes the standalone transform package to JavaScript.
+func transformFunc(_ js.Value, args []js.Value) (out any) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = map[string]any{"error": fmt.Sprintf("transform: %v", r)}
+		}
+	}()
+	fileName := stringValue(args[0])
+	source := ""
+	if len(args) > 1 {
+		source = stringValue(args[1])
+	}
+	compilerOptions := ""
+	if len(args) > 2 {
+		compilerOptions = stringValue(args[2])
+	}
+	opts, err := compileropts.ParseCompilerOptions(compilerOptions)
+	if err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	result, err := transform.Transform(context.Background(), fileName, source, opts)
+	if err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	outMap := map[string]any{"code": result.Code, "map": result.Map}
+	if result.Declaration != "" {
+		outMap["declaration"] = result.Declaration
+	}
+	if result.DeclarationMap != "" {
+		outMap["declarationMap"] = result.DeclarationMap
+	}
+	return outMap
+}
+
+// minifyFunc shrinks one JavaScript module and returns its map back to the input.
+func minifyFunc(_ js.Value, args []js.Value) (out any) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = map[string]any{"error": fmt.Sprintf("minify: %v", r)}
+		}
+	}()
+	if len(args) == 0 || args[0].IsUndefined() || args[0].IsNull() || args[0].Type() != js.TypeString {
+		return map[string]any{"error": "minify: file name must be a string"}
+	}
+	fileName := stringValue(args[0])
+	code := ""
+	if len(args) > 1 {
+		code = stringValue(args[1])
+	}
+	options := js.Undefined()
+	if len(args) > 2 {
+		options = args[2]
+	}
+	opts := minify.Options{Compress: true, Mangle: true}
+	if !options.IsUndefined() && !options.IsNull() {
+		if v := boolFieldOrNil(options, "compress"); v != nil {
+			opts.Compress = *v
+		}
+		if v := boolFieldOrNil(options, "mangle"); v != nil {
+			opts.Mangle = *v
+		}
+		if v := boolFieldOrNil(options, "mangleTopLevel"); v != nil {
+			opts.MangleTopLevel = *v
+		}
+	}
+	result, err := minify.Minify(code, opts)
+	if err != nil {
+		return map[string]any{"error": fmt.Sprintf("minify %s: %v", fileName, err)}
+	}
+	return map[string]any{"code": result.Code, "map": result.Map.JSON()}
+}
 
 func main() {
-	js.Global().Set("@startracex/build", map[string]any{"build": buildFunc})
+	js.Global().Set("@startracex/build", map[string]any{
+		"build":     js.FuncOf(buildFunc),
+		"transform": js.FuncOf(transformFunc),
+		"minify":    js.FuncOf(minifyFunc),
+	})
 	select {}
 }

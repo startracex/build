@@ -107,6 +107,51 @@ export interface BuildResult {
   entry: string;
 }
 
+export interface TransformResult {
+  code: string;
+  /** Parsed source map, absent when sourceMap is off. */
+  map: SourceMap | null;
+  /** .d.ts text; single-file emit needs explicit types on exported declarations. */
+  declaration: string;
+  /** Parsed declaration map, absent when declarationMap is off. */
+  declarationMap: SourceMap | null;
+}
+
+export interface MinifySettings {
+  /** Defaults to compress and mangle on, with top-level names left alone. */
+  compress?: boolean;
+  mangle?: boolean;
+  mangleTopLevel?: boolean;
+}
+
+export interface MinifyResult {
+  code: string;
+  /** Parsed map back to the input, with a placeholder source meant for composition. */
+  map: SourceMap | null;
+}
+
+export interface BridgeTransformResult {
+  code: string;
+  map: string;
+  declaration?: string;
+  declarationMap?: string;
+}
+
+export interface BridgeMinifyResult {
+  code: string;
+  map: string;
+}
+
 export interface Bridge {
   build(options: BuildOptions): BuildResult | { error: string };
+  transform(
+    fileName: string,
+    code: string,
+    compilerOptions?: string,
+  ): BridgeTransformResult | { error: string };
+  minify(
+    fileName: string,
+    code: string,
+    options?: MinifySettings,
+  ): BridgeMinifyResult | { error: string };
 }

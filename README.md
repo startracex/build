@@ -38,15 +38,15 @@ Compiler options that affect output come from `tsconfig.json` and are never over
 
 | Flag                                                             | Meaning                                                                         |
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `-o`, `--out-file`, `--outFile`                                  | Single-file output path, repeatable. A pattern emits one file per module.       |
-| `-d`, `--out-dir`, `--outDir`                                    | Output directory, repeatable.                                                   |
-| `-p`, `--project`                                                | `tsconfig.json` file or directory.                                              |
+| `--out-file`                                                     | Single-file output path, repeatable. A pattern emits one file per module.       |
+| `--out-dir`                                                      | Output directory, repeatable.                                                   |
+| `--project`                                                      | `tsconfig.json` file or directory.                                              |
 | arguments                                                        | Entry files (including `.html`), directories, or globs.                         |
 | `--format`                                                       | `esm`, `cjs`, `iife`, or `umd`, repeatable.                                     |
 | `--global-name`                                                  | Required for `iife` / `umd`.                                                    |
 | `--mode`                                                         | `app` or `lib`; inferred when omitted.                                          |
 | `--entry-file-names`, `--chunk-file-names`, `--asset-file-names` | Name patterns for entries, split chunks, and assets.                            |
-| `-r`, `--root-dir`                                               | Base directory for paths under the output dir.                                  |
+| `--root-dir`                                                     | Base directory for paths under the output dir.                                  |
 | `--alias`                                                        | Specifier prefix mapping `from=to`, repeatable.                                 |
 | `--external`                                                     | Leave a package unbundled, repeatable.                                          |
 | `--bundle`, `--deps-dir`                                         | Bundle packages in library output; `--deps-dir` sets their directory.           |
