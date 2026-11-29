@@ -266,15 +266,17 @@ Modules load on a bounded set of workers: a module hands its dependencies to the
 
 `--concurrency N` sets the worker count. `0` (the default) uses one per CPU, and `1` turns parallelism off: every stage then runs inline in a fixed order, which is what you want when a plugin misbehaves or a build has to be stepped through.
 
-Each module is loaded once no matter how many modules import it, and a cycle ends at the module a worker already owns. `Resolve`, `Load`, and `Transform` hooks are called from several goroutines and must be safe for concurrent use; `Generate` still runs once, after the last file is emitted.
+Each module is loaded once no matter how many modules import it, and a cycle ends at the module a worker already owns. `Init` runs once before options are normalized; `Resolve`, `Load`, and `Transform` hooks are called from several goroutines and must be safe for concurrent use; `Generate` still runs once, after the last file is emitted.
 
 The output does not depend on the worker count: parallelism changes the schedule, not the bytes.
 
 ### Plugins
 
-`Options.Plugins` (`pkg/plugin`): `Resolve`, `Load`, `Transform`, `Generate`.
+`Options.Plugins` (`pkg/plugin`): `Init`, `Resolve`, `Load`, `Transform`, `Generate`.
 
-Order: **transpile → Transform → define/drop (with branch fold) → link/wrap → source maps → pages → Minify → Generate**.
+Order: **Init → option normalization → transpile → Transform → define/drop (with branch fold) → link/wrap → source maps → pages → Minify → Generate**.
+
+`Init` runs once on the incoming `Options` before normalization, so it can add entries or outputs, change `External`/`Define`/`Alias`, or swap `FS`. Go callers can use `bundler.InitPlugin` for a typed hook; the underlying `plugin.Plugin.Init` receives `any` because `pkg/plugin` cannot depend on `pkg/bundler`. Returning `nil` keeps the current options, and the plugin list in the returned options is the one used by every later hook.
 
 `Generate` sees every emitted file, HTML pages included, after JS and CSS have been minified, so a hook can rewrite a page in the same pass as the scripts it loads. It receives and returns a map keyed by output path; the key is the stable identity of a file. Set `File.FileName` to rename or hash a file, and `Result.Sources` and `Result.Manifest` follow the new name even when the hook also rewrote the file's text. A file added by a hook uses its map key as the name unless it sets `FileName`.
 

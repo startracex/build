@@ -353,6 +353,33 @@ func hookFn(obj js.Value, name string) (js.Value, bool) {
 	return fn, true
 }
 
+// runJSInitHooks applies each plugin's init before options are parsed. The
+// returned object becomes the input for the later hooks and for the build.
+func runJSInitHooks(value js.Value) (js.Value, error) {
+	plugins := value.Get("plugins")
+	if plugins.IsUndefined() || plugins.IsNull() || plugins.Type() != js.TypeObject {
+		return value, nil
+	}
+	for i := range plugins.Length() {
+		fn, ok := hookFn(plugins.Index(i), "init")
+		if !ok {
+			continue
+		}
+		next, err := callJS(fn, value)
+		if err != nil {
+			return value, err
+		}
+		if next.IsUndefined() || next.IsNull() {
+			continue
+		}
+		if next.Type() != js.TypeObject {
+			return value, fmt.Errorf("build: plugin init must return an options object or nothing")
+		}
+		value = next
+	}
+	return value, nil
+}
+
 func jsBuild(_ js.Value, args []js.Value) (out any) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -362,7 +389,11 @@ func jsBuild(_ js.Value, args []js.Value) (out any) {
 	if len(args) == 0 || args[0].IsUndefined() || args[0].IsNull() {
 		return map[string]any{"error": "build: missing options"}
 	}
-	opts, err := optionsFromJS(args[0])
+	input, err := runJSInitHooks(args[0])
+	if err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	opts, err := optionsFromJS(input)
 	if err != nil {
 		return map[string]any{"error": err.Error()}
 	}

@@ -406,7 +406,7 @@ export const sum = fromFile + virtualVal;
 		t.Fatalf("transform marker missing:\n%s", code)
 	}
 	if !strings.Contains(code, markerBundle) {
-		t.Fatalf("generateBundle marker missing:\n%s", code)
+		t.Fatalf("Generate marker missing:\n%s", code)
 	}
 	runNode(t, code, `
 import { pathToFileURL } from "node:url";
@@ -420,7 +420,77 @@ if (m.sum !== 10) { console.error("sum", m.sum); process.exit(1); }
 		}
 	}
 	if !extra {
-		t.Fatalf("generateBundle did not append extra.txt; files=%v", result.Files)
+		t.Fatalf("Generate did not append extra.txt; files=%v", result.Files)
+	}
+}
+
+func TestPluginInitHook(t *testing.T) {
+	dir := t.TempDir()
+	entry := filepath.Join(dir, "index.ts")
+	outFile := filepath.Join(dir, "from-init.js")
+	if err := os.WriteFile(entry, []byte("export const value = __VALUE__;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var order []string
+	plugs := []plugin.Plugin{
+		InitPlugin(func(_ context.Context, opts Options) (Options, error) {
+			order = append(order, "define")
+			opts.Define = map[string]string{"__VALUE__": "41"}
+			return opts, nil
+		}),
+		InitPlugin(func(_ context.Context, opts Options) (Options, error) {
+			order = append(order, "output")
+			opts.Outputs = []OutputOptions{{OutFile: outFile}}
+			return opts, nil
+		}),
+		{
+			Init: func(_ context.Context, value any) (any, error) {
+				order = append(order, "keep")
+				return nil, nil
+			},
+		},
+	}
+
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{entry},
+		Outputs: []OutputOptions{{OutFile: filepath.Join(dir, "original.js")}},
+		Plugins: plugs,
+	})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if got, want := strings.Join(order, ","), "define,output,keep"; got != want {
+		t.Fatalf("Init order = %q, want %q", got, want)
+	}
+	code := result.JavaScript()
+	if !strings.Contains(code, "41") || strings.Contains(code, "__VALUE__") {
+		t.Fatalf("Init define was not applied:\n%s", code)
+	}
+	var renamed bool
+	for _, f := range result.Files {
+		if strings.HasSuffix(f.Path, "from-init.js") {
+			renamed = true
+		}
+		if strings.HasSuffix(f.Path, "original.js") {
+			t.Fatalf("original output survived Init: %s", f.Path)
+		}
+	}
+	if !renamed {
+		t.Fatalf("Init output rename missing; files=%v", result.Files)
+	}
+}
+
+func TestPluginInitRejectsWrongType(t *testing.T) {
+	_, err := Generate(context.Background(), Options{
+		Mode: ModeApp,
+		Plugins: []plugin.Plugin{{
+			Init: func(context.Context, any) (any, error) { return "bad", nil },
+		}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "want bundler.Options") {
+		t.Fatalf("error = %v, want Init type mismatch", err)
 	}
 }
 

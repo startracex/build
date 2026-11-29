@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/startracex/build/pkg/sourcemap"
 )
@@ -16,14 +17,39 @@ type File struct {
 }
 
 // Plugin groups optional build hooks. Nil function fields are skipped.
-// A build loads modules on several workers, so Resolve, Load, and Transform are called concurrently
-// and must be safe for concurrent use; Generate runs once, after every file is emitted.
+// Init and Generate run once: Init before options are normalized, Generate after every file is
+// emitted. Resolve, Load, and Transform run on several workers and must be safe for concurrent use.
 type Plugin struct {
+	Init      func(ctx context.Context, options any) (any, error)
 	Generate  func(ctx context.Context, files map[string]File) (map[string]File, error)
 	Load      func(ctx context.Context, id string) (code string, ok bool, err error)
 	Resolve   func(ctx context.Context, source, importer string) (id string, external bool, ok bool, err error)
 	Transform func(ctx context.Context, code, id string) (codeOut string, mapOut *sourcemap.Map, err error)
 	Name      string
+}
+
+// RunInit calls Init on each plugin in order. A nil return keeps the current
+// options; every non-nil return must have the same type as the input.
+func RunInit[T any](plugins []Plugin, ctx context.Context, options T) (T, error) {
+	current := options
+	for _, p := range plugins {
+		if p.Init == nil {
+			continue
+		}
+		next, err := p.Init(ctx, current)
+		if err != nil {
+			return current, err
+		}
+		if next == nil {
+			continue
+		}
+		value, ok := next.(T)
+		if !ok {
+			return current, fmt.Errorf("plugin: Init returned %T, want %T", next, current)
+		}
+		current = value
+	}
+	return current, nil
 }
 
 // RunResolve calls Resolve on each plugin; the first ok result wins.

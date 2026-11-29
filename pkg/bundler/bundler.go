@@ -119,7 +119,8 @@ type Options struct {
 	External []string
 	// Outputs lists Rollup-style emit targets sharing one loaded module graph.
 	Outputs []OutputOptions
-	// Plugins run Resolve/Load/Transform/Generate hooks; resolve/load take the first ok, others chain.
+	// Plugins run Init/Resolve/Load/Transform/Generate hooks; Init runs before normalization,
+	// resolve/load take the first ok, and the remaining hooks chain in order.
 	Plugins []plugin.Plugin
 	// Bundle keeps bare package imports inside library-mode output.
 	Bundle bool
@@ -186,9 +187,25 @@ func Build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 	return build(ctx, opts, write)
 }
 
+// InitPlugin wraps a typed configuration hook for Options.Plugins. plugin.Plugin
+// cannot depend on this package, so Init carries the options as any.
+func InitPlugin(fn func(ctx context.Context, opts Options) (Options, error)) plugin.Plugin {
+	return plugin.Plugin{Init: func(ctx context.Context, value any) (any, error) {
+		opts, ok := value.(Options)
+		if !ok {
+			return nil, fmt.Errorf("bundler: Init received %T, want bundler.Options", value)
+		}
+		return fn(ctx, opts)
+	}}
+}
+
 func build(ctx context.Context, opts Options, write OutputWriter) (*Result, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	opts, err := plugin.RunInit(opts.Plugins, ctx, opts)
+	if err != nil {
+		return nil, err
 	}
 	outputs, err := opts.normalizedOutputs()
 	if err != nil {

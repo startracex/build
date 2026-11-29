@@ -59,6 +59,7 @@ export interface OutputOptions {
 
 export interface Plugin {
 	name?: string;
+	init?(options: BuildOptions): BuildOptions | void;
 	resolve?(source: string, importer: string): { id?: string; external?: boolean; ok?: boolean } | null | undefined;
 	load?(id: string): { code: string } | null | undefined;
 	transform?(code: string, id: string): { code?: string; map?: SourceMap | string } | null | undefined;
