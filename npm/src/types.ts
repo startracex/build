@@ -71,7 +71,7 @@ export interface BuildOptions {
 	jsx?: string;
 	rootDir?: string;
 	external?: string[];
-	bundleNodeModules?: boolean;
+	bundle?: boolean;
 	conditions?: string[];
 	define?: Record<string, string>;
 	drop?: string[];

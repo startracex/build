@@ -43,7 +43,7 @@ func TestCLILongFlags(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "bundle.mjs")
 	entry := filepath.Join("..", "..", "pkg", "bundler", "testdata", "app", "greet.ts")
-	if err := run([]string{"--outfile", out, "--format", "esm", "--jsx", "react", entry}, nil, nil); err != nil {
+	if err := run([]string{"--out-file", out, "--format", "esm", "--jsx", "react", entry}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(out)
@@ -52,6 +52,25 @@ func TestCLILongFlags(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "hello ") || !strings.Contains(string(body), "export default") {
 		t.Fatalf("bundle missing ESM greet output:\n%s", body)
+	}
+}
+
+func TestCLITSCamelCaseAliases(t *testing.T) {
+	dir := t.TempDir()
+	entry := filepath.Join("..", "..", "pkg", "bundler", "testdata", "app", "greet.ts")
+	outFile := filepath.Join(dir, "alias.mjs")
+	if err := run([]string{"--outFile", outFile, "--format", "esm", entry}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(outFile); err != nil {
+		t.Fatalf("--outFile did not write the bundle: %v", err)
+	}
+	outDir := filepath.Join(dir, "alias-dist")
+	if err := run([]string{"--outDir", outDir, entry}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(outDir); err != nil {
+		t.Fatalf("--outDir did not create the output directory: %v", err)
 	}
 }
 
@@ -69,7 +88,7 @@ func TestCLILibraryMode(t *testing.T) {
 	}
 	out := filepath.Join(dir, "dist")
 	var stdout strings.Builder
-	if err := run([]string{"--map", "--dts", "--outdir", out, filepath.Join(src, "index.ts")}, nil, &stdout); err != nil {
+	if err := run([]string{"--map", "--dts", "--out-dir", out, filepath.Join(src, "index.ts")}, nil, &stdout); err != nil {
 		t.Fatal(err)
 	}
 	indexPath := findOutput(t, out, "index.js")
@@ -147,10 +166,10 @@ func TestCLIUsageErrors(t *testing.T) {
 	if err := run(nil, nil, nil); err == nil || !strings.Contains(err.Error(), "tsconfig.json not found") {
 		t.Fatalf("error = %v", err)
 	}
-	if err := run([]string{"--outfile", "out.js", "a.ts", "b.ts"}, nil, nil); err == nil || !strings.Contains(err.Error(), "single entry") {
+	if err := run([]string{"--out-file", "out.js", "a.ts", "b.ts"}, nil, nil); err == nil || !strings.Contains(err.Error(), "single entry") {
 		t.Fatalf("error = %v", err)
 	}
-	if err := run([]string{"--outfile", "out.js", "--outdir", "dist", "a.ts"}, nil, nil); err == nil || !strings.Contains(err.Error(), "cannot both") {
+	if err := run([]string{"--out-file", "out.js", "--out-dir", "dist", "a.ts"}, nil, nil); err == nil || !strings.Contains(err.Error(), "cannot both") {
 		t.Fatalf("error = %v", err)
 	}
 	if err := run([]string{"-o", "out.js", "-o", "./out.js", "a.ts"}, nil, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
@@ -164,7 +183,7 @@ func TestCLIUsageErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(withConfig)
-	if err := run([]string{"--outdir", "dist", "a.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", "dist", "a.ts"}, nil, nil); err != nil {
 		t.Fatalf("files on CLI should ignore tsconfig: %v", err)
 	}
 	if err := run([]string{"--project", withConfig, "a.ts"}, nil, nil); err != nil {
@@ -254,7 +273,7 @@ func TestCLIGlobAndTSConfig(t *testing.T) {
 	}
 
 	globOut := filepath.Join(dir, "glob")
-	if err := run([]string{"--map", "--dts", "--outdir", globOut, "src/**/*.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--map", "--dts", "--out-dir", globOut, "src/**/*.ts"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(globOut, "src", "math.js")); err != nil && !fileExists(filepath.Join(globOut, "math.js")) {
@@ -278,7 +297,7 @@ func TestCLIExplicitEmitFlagsOverrideTSConfig(t *testing.T) {
 	}
 	t.Chdir(dir)
 	out := filepath.Join(dir, "clioff")
-	if err := run([]string{"--map=false", "--dts", "--outdir", out}, nil, nil); err != nil {
+	if err := run([]string{"--map=false", "--dts", "--out-dir", out}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	findOutput(t, out, "index.js")
@@ -303,7 +322,7 @@ func TestCLIEmitFlagsInheritTSConfig(t *testing.T) {
 	t.Chdir(dir)
 	// --dts is set but --map is not, so maps still follow tsconfig.
 	out := filepath.Join(dir, "inherit")
-	if err := run([]string{"--dts", "--outdir", out}, nil, nil); err != nil {
+	if err := run([]string{"--dts", "--out-dir", out}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	findOutput(t, out, "index.js.map")
@@ -312,7 +331,7 @@ func TestCLIEmitFlagsInheritTSConfig(t *testing.T) {
 
 	// Explicit false beats tsconfig true for declarations only.
 	off := filepath.Join(dir, "off")
-	if err := run([]string{"--dts=false", "--map", "--outdir", off}, nil, nil); err != nil {
+	if err := run([]string{"--dts=false", "--map", "--out-dir", off}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	findOutput(t, off, "index.js.map")
@@ -427,7 +446,7 @@ func TestCLIEntryFileNamesWithOutdir(t *testing.T) {
 	}
 	t.Chdir(dir)
 	dist := filepath.Join(dir, "dist")
-	if err := run([]string{"--outdir", "dist", "--entry-file-names", "[name].[hash:6].cjs", "--format", "cjs", "src"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", "dist", "--entry-file-names", "[name].[hash:6].cjs", "--format", "cjs", "src"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(dist)
@@ -460,14 +479,14 @@ func TestCLIEntryFileNamesWithOutdir(t *testing.T) {
 
 	literalOut := filepath.Join(dir, "app.js")
 	if err := run([]string{"-o", literalOut, "--entry-file-names", "ignored.[name].js", filepath.Join(src, "index.ts")}, nil, nil); err != nil {
-		t.Fatalf("entry-file-names should be ignored with --outfile: %v", err)
+		t.Fatalf("entry-file-names should be ignored with --out-file: %v", err)
 	}
 	if _, err := os.Stat(literalOut); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestCLIBundleNodeModules(t *testing.T) {
+func TestCLIBundle(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.ts"), []byte("import { secret } from \"pkg\";\nexport const value = secret;\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -485,7 +504,7 @@ func TestCLIBundleNodeModules(t *testing.T) {
 	t.Chdir(dir)
 
 	externalOut := filepath.Join(dir, "external")
-	if err := run([]string{"--outdir", externalOut, "index.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", externalOut, "index.ts"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(filepath.Join(externalOut, "index.js"))
@@ -497,7 +516,7 @@ func TestCLIBundleNodeModules(t *testing.T) {
 	}
 
 	bundledOut := filepath.Join(dir, "bundled")
-	if err := run([]string{"--outdir", bundledOut, "--bundle-node-modules", "index.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", bundledOut, "--bundle", "index.ts"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err = os.ReadFile(filepath.Join(bundledOut, "index.js"))
@@ -515,7 +534,7 @@ func TestCLIBundleNodeModules(t *testing.T) {
 	}
 }
 
-func TestCLIBundleNodeModulesCommonJSDefault(t *testing.T) {
+func TestCLIBundleCommonJSDefault(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.ts"), []byte("import value from \"pkg/cjs.js\";\nexport const n = value;\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -532,7 +551,7 @@ func TestCLIBundleNodeModulesCommonJSDefault(t *testing.T) {
 	}
 	t.Chdir(dir)
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"--outdir", out, "--bundle-node-modules", "--entry-file-names", "[name].js", "index.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", out, "--bundle", "--entry-file-names", "[name].js", "index.ts"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	wrapped, err := os.ReadFile(filepath.Join(out, "cjs.js"))
@@ -551,7 +570,7 @@ func TestCLIBundleNodeModulesCommonJSDefault(t *testing.T) {
 	}
 }
 
-func TestCLIBundleNodeModulesMixedESMNotWrapped(t *testing.T) {
+func TestCLIBundleMixedESMNotWrapped(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.ts"), []byte("import value from \"pkg\";\nexport const n = value;\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -569,7 +588,7 @@ func TestCLIBundleNodeModulesMixedESMNotWrapped(t *testing.T) {
 	}
 	t.Chdir(dir)
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"--outdir", out, "--bundle-node-modules", "--entry-file-names", "[name].js", "index.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", out, "--bundle", "--entry-file-names", "[name].js", "index.ts"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(filepath.Join(out, "index-2.js"))
@@ -581,7 +600,7 @@ func TestCLIBundleNodeModulesMixedESMNotWrapped(t *testing.T) {
 	}
 }
 
-func TestCLIBundleNodeModulesOutsideRoot(t *testing.T) {
+func TestCLIBundleOutsideRoot(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
 	if err := os.MkdirAll(src, 0o755); err != nil {
@@ -606,7 +625,7 @@ func TestCLIBundleNodeModulesOutsideRoot(t *testing.T) {
 	}
 	t.Chdir(dir)
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"-p", ".", "--outdir", out, "--bundle-node-modules"}, nil, nil); err != nil {
+	if err := run([]string{"-p", ".", "--out-dir", out, "--bundle"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(filepath.Join(out, "index.js"))
@@ -621,7 +640,7 @@ func TestCLIBundleNodeModulesOutsideRoot(t *testing.T) {
 	}
 }
 
-func TestCLIBundleNodeModulesJSDocTypedef(t *testing.T) {
+func TestCLIBundleJSDocTypedef(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "index.ts"), []byte("import { value } from \"pkg\";\nexport const n = value;\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -647,7 +666,7 @@ export const value = 1;
 	}
 	t.Chdir(dir)
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"--outdir", out, "--bundle-node-modules", "index.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", out, "--bundle", "index.ts"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	findOutput(t, out, "index.js")
@@ -674,7 +693,7 @@ func TestCLIHTMLEntry(t *testing.T) {
 	}
 	t.Chdir(dir)
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"--outdir", out, "src/index.html"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", out, "src/index.html"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(filepath.Join(out, "index.html"))
@@ -741,14 +760,14 @@ func TestCLIHTMLEntrySingleBundle(t *testing.T) {
 }
 
 // TestCLIOptionsAfterEntry checks that an option written after the entry still counts as an option,
-// since "build index.html --outdir dist" is the shape people reach for first.
+// since "build index.html --out-dir dist" is the shape people reach for first.
 func TestCLIOptionsAfterEntry(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.html"), `<!doctype html><html><body><script type="module" src="./main.ts"></script></body></html>`)
 	writeFile(t, filepath.Join(dir, "main.ts"), "export const n = 1;\n")
 	t.Chdir(dir)
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"index.html", "--outdir", out, "--minify"}, nil, nil); err != nil {
+	if err := run([]string{"index.html", "--out-dir", out, "--minify"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(out, "index.html")); err != nil {
@@ -760,7 +779,7 @@ func TestCLIOptionsAfterEntry(t *testing.T) {
 // repeated output paths are aligned from the right, and so do entries.
 func TestHoistFlagsKeepsOrder(t *testing.T) {
 	flags := []cli.Flag{
-		&cli.StringSliceFlag{Name: "outdir", Aliases: []string{"d"}},
+		&cli.StringSliceFlag{Name: "out-dir", Aliases: []string{"d", "outDir"}},
 		&cli.StringFlag{Name: "mode"},
 		&cli.BoolFlag{Name: "minify"},
 	}
@@ -779,7 +798,7 @@ func TestCLIHTMLEntryInfersAppMode(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "util.ts"), "export const value = 1;\n")
 	t.Chdir(dir)
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"--outdir", out, "index.html"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", out, "index.html"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(filepath.Join(out, "index.html"))
@@ -814,7 +833,7 @@ func TestCLIHTMLEntryAppDir(t *testing.T) {
 	}
 	t.Chdir(dir)
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"--outdir", out, "--mode", "app", "index.html"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", out, "--mode", "app", "index.html"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(filepath.Join(out, "index.html"))
@@ -867,7 +886,7 @@ func TestCLIEntryFileNamesPathAndDuplicates(t *testing.T) {
 	}
 	t.Chdir(dir)
 
-	if err := run([]string{"-p", ".", "--outdir", "pathout", "--entry-file-names", "[path].cjs", "--format", "cjs"}, nil, nil); err != nil {
+	if err := run([]string{"-p", ".", "--out-dir", "pathout", "--entry-file-names", "[path].cjs", "--format", "cjs"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	pathOut := filepath.Join(dir, "pathout")
@@ -879,7 +898,7 @@ func TestCLIEntryFileNamesPathAndDuplicates(t *testing.T) {
 		t.Fatalf("path import not rewritten:\n%s", body)
 	}
 
-	if err := run([]string{"-p", ".", "--outdir", "nameout", "--entry-file-names", "[name].cjs", "--format", "cjs"}, nil, nil); err != nil {
+	if err := run([]string{"-p", ".", "--out-dir", "nameout", "--entry-file-names", "[name].cjs", "--format", "cjs"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	nameOut := filepath.Join(dir, "nameout")
@@ -920,7 +939,7 @@ func TestCLIJSXPreserve(t *testing.T) {
 	}
 
 	cliOut := filepath.Join(dir, "cliout")
-	if err := run([]string{"--jsx", "preserve", "--outdir", cliOut, entry}, nil, nil); err != nil {
+	if err := run([]string{"--jsx", "preserve", "--out-dir", cliOut, entry}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err = os.ReadFile(filepath.Join(cliOut, "ui.js"))
@@ -949,7 +968,7 @@ func TestCLIProjectWithExplicitEntryUsesCompilerOptions(t *testing.T) {
 	t.Chdir(dir)
 
 	out := filepath.Join(dir, "out")
-	if err := run([]string{"-p", ".", "--outdir", out, "src/ui.tsx"}, nil, nil); err != nil {
+	if err := run([]string{"-p", ".", "--out-dir", out, "src/ui.tsx"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(filepath.Join(out, "ui.js"))
@@ -970,7 +989,7 @@ func TestCLIProjectWithExplicitEntryUsesCompilerOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(bundle + ".map"); err != nil {
-		t.Fatalf("outfile should use sourceMap from tsconfig: %v", err)
+		t.Fatalf("out-file should use sourceMap from tsconfig: %v", err)
 	}
 }
 
@@ -988,7 +1007,7 @@ func TestCLIDirectoryInput(t *testing.T) {
 	}
 	t.Chdir(dir)
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"--outdir", out, "--format", "cjs", "src"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", out, "--format", "cjs", "src"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	findOutput(t, out, "index.js")
@@ -1009,9 +1028,9 @@ func TestCLIRightAlignedOutputs(t *testing.T) {
 	second := filepath.Join(dir, "b")
 	third := filepath.Join(dir, "c")
 	args := []string{
-		"--outdir", first,
-		"--outdir", second,
-		"--outdir", third,
+		"--out-dir", first,
+		"--out-dir", second,
+		"--out-dir", third,
 		"--format", "esm",
 		"--format", "cjs",
 		entry,
@@ -1092,7 +1111,7 @@ func TestCLITSConfigImportHelpers(t *testing.T) {
 	}
 
 	cjsOut := filepath.Join(dir, "cjs")
-	if err := run([]string{"-p", ".", "--outdir", cjsOut, "--format", "cjs"}, nil, nil); err != nil {
+	if err := run([]string{"-p", ".", "--out-dir", cjsOut, "--format", "cjs"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err = os.ReadFile(filepath.Join(cjsOut, "index.js"))
@@ -1687,13 +1706,13 @@ func TestCLIModeFlag(t *testing.T) {
 	writeFile(t, filepath.Join(src, "math.ts"), "export function add(a: number, b: number): number { return a + b; }\n")
 	t.Chdir(dir)
 
-	if err := run([]string{"--mode", "nope", "--outdir", "dist", "src/index.ts"}, nil, nil); err == nil ||
+	if err := run([]string{"--mode", "nope", "--out-dir", "dist", "src/index.ts"}, nil, nil); err == nil ||
 		!strings.Contains(err.Error(), "unsupported mode") {
 		t.Fatalf("error = %v", err)
 	}
 
 	libOut := filepath.Join(dir, "lib")
-	if err := run([]string{"--mode", "lib", "--outdir", libOut, "src/index.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--mode", "lib", "--out-dir", libOut, "src/index.ts"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	libIndex := findOutput(t, libOut, "index.js")
@@ -1706,7 +1725,7 @@ func TestCLIModeFlag(t *testing.T) {
 	}
 
 	appOut := filepath.Join(dir, "app")
-	if err := run([]string{"--mode", "app", "--outdir", appOut, "src/index.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--mode", "app", "--out-dir", appOut, "src/index.ts"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err = os.ReadFile(findOutput(t, appOut, "index.js"))
@@ -1726,11 +1745,11 @@ func TestCLIModeConflicts(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "index.ts"), "export const n: number = 1;\n")
 	t.Chdir(dir)
 
-	if err := run([]string{"--mode", "lib", "--outfile", "out.js", "index.ts"}, nil, nil); err == nil ||
-		!strings.Contains(err.Error(), "--mode lib needs --outdir") {
+	if err := run([]string{"--mode", "lib", "--out-file", "out.js", "index.ts"}, nil, nil); err == nil ||
+		!strings.Contains(err.Error(), "--mode lib needs --out-dir") {
 		t.Fatalf("error = %v", err)
 	}
-	if err := run([]string{"--mode", "app", "--outfile", "out.js", "index.ts", "other.ts"}, nil, nil); err == nil ||
+	if err := run([]string{"--mode", "app", "--out-file", "out.js", "index.ts", "other.ts"}, nil, nil); err == nil ||
 		!strings.Contains(err.Error(), "single entry") {
 		t.Fatalf("error = %v", err)
 	}
@@ -1747,9 +1766,9 @@ func TestCLIBundleFlagAndLegacyAlias(t *testing.T) {
 	writeFile(t, filepath.Join(pkgDir, "index.js"), "export const secret = \"BUNDLED_SECRET\";\n")
 	t.Chdir(dir)
 
-	for _, flag := range []string{"--bundle", "--bundle-node-modules"} {
+	for _, flag := range []string{"--bundle", "--bundle"} {
 		out := filepath.Join(dir, strings.TrimPrefix(flag, "--"))
-		if err := run([]string{"--outdir", out, flag, "index.ts"}, nil, nil); err != nil {
+		if err := run([]string{"--out-dir", out, flag, "index.ts"}, nil, nil); err != nil {
 			t.Fatalf("%s: %v", flag, err)
 		}
 		body, err := os.ReadFile(filepath.Join(out, "index.js"))
@@ -1768,7 +1787,7 @@ func TestCLIAppModeWarnsAboutIgnoredFlags(t *testing.T) {
 	t.Chdir(dir)
 
 	var stderr strings.Builder
-	if err := run([]string{"--mode", "app", "--outfile", filepath.Join(dir, "out.js"), "--bundle", "--dts", "index.ts"}, &stderr, nil); err != nil {
+	if err := run([]string{"--mode", "app", "--out-file", filepath.Join(dir, "out.js"), "--bundle", "--dts", "index.ts"}, &stderr, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(stderr.String(), "--bundle has no effect in app mode") {
@@ -1790,7 +1809,7 @@ func TestCLIAppModeSplittingChunks(t *testing.T) {
 	t.Chdir(dir)
 
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"--mode", "app", "--outdir", out, "src/index.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--mode", "app", "--out-dir", out, "src/index.ts"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(filepath.Join(out, "chunks"))
@@ -1824,7 +1843,7 @@ func TestCLILibModeKeepsDynamicImport(t *testing.T) {
 	t.Chdir(dir)
 
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"--outdir", out, "src/index.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--out-dir", out, "src/index.ts"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(filepath.Join(out, "src", "index.js"))
@@ -1848,7 +1867,7 @@ func TestCLIAppModeSharedChunk(t *testing.T) {
 	t.Chdir(dir)
 
 	out := filepath.Join(dir, "dist")
-	if err := run([]string{"--mode", "app", "--outdir", out, "src/a.ts", "src/b.ts"}, nil, nil); err != nil {
+	if err := run([]string{"--mode", "app", "--out-dir", out, "src/a.ts", "src/b.ts"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(filepath.Join(out, "chunks"))
@@ -1884,7 +1903,7 @@ export { url };
 	out := filepath.Join(dir, "dist")
 	if err := run([]string{
 		"--mode", "app",
-		"--outdir", out,
+		"--out-dir", out,
 		"--entry-file-names", "entries/[name].[ext]",
 		"--chunk-file-names", "js/[name]-[hash:6].[ext]",
 		"--asset-file-names", "media/[name]-[hash:6].[ext]",

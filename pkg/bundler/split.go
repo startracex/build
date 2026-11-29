@@ -326,7 +326,7 @@ func (b *emitter) entryOutputPath(defaultRel string, format Format, js string) s
 	return filepath.Join(b.output.OutDir, filepath.FromSlash(rel))
 }
 
-// entryPattern prefers the full-path --outfile template over OutDir-joined EntryFileNames.
+// entryPattern prefers the full-path --out-file template over OutDir-joined EntryFileNames.
 func (b *emitter) entryPattern() string {
 	if b.output.NameTemplate != "" {
 		return b.output.NameTemplate

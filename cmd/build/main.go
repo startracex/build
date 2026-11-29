@@ -33,20 +33,20 @@ func run(args []string, stderr, stdout io.Writer) error {
 		Name:  "build",
 		Usage: "Bundle JavaScript and TypeScript",
 		Description: "With no output path, build reads tsconfig.json and emits one file per module.\n" +
-			"   --outfile writes bundles for a single entry; --outdir writes per-module or split output.\n" +
+			"   --out-file writes bundles for a single entry; --out-dir writes per-module or split output.\n" +
 			"   --mode app|lib selects the layout; it is inferred from the output path, and an HTML entry means app.\n" +
 			"   Output paths and --format are repeatable and aligned from the right.",
 		Flags: []cli.Flag{
-			&cli.StringSliceFlag{Name: "outfile", Aliases: []string{"o"}, Usage: "single-file bundle path (repeatable)"},
-			&cli.StringSliceFlag{Name: "outdir", Aliases: []string{"d"}, Usage: "directory for per-module or split output (repeatable)"},
-			&cli.StringFlag{Name: "entry-file-names", Aliases: []string{"n"}, Usage: "filename pattern for entry files ([name], [path], [ext], [type], [format], [hash], [hash:N])"},
-			&cli.StringFlag{Name: "chunk-file-names", Usage: "filename pattern for split chunks ([name], [path], [ext], [type], [format], [hash], [hash:N])"},
-			&cli.StringFlag{Name: "asset-file-names", Usage: "filename pattern for emitted assets and CSS ([name], [path], [ext], [type], [hash], [hash:N])"},
-			&cli.StringFlag{Name: "root-dir", Aliases: []string{"r"}, Usage: "base directory for paths written under the output directory"},
+			&cli.StringSliceFlag{Name: "out-file", Aliases: []string{"o", "outFile"}, Usage: "single-file bundle path (repeatable)"},
+			&cli.StringSliceFlag{Name: "out-dir", Aliases: []string{"d", "outDir"}, Usage: "directory for per-module or split output (repeatable)"},
+			&cli.StringFlag{Name: "entry-file-names", Aliases: []string{"n", "entryFileNames"}, Usage: "filename pattern for entry files ([name], [path], [ext], [type], [format], [hash], [hash:N])"},
+			&cli.StringFlag{Name: "chunk-file-names", Aliases: []string{"chunkFileNames"}, Usage: "filename pattern for split chunks ([name], [path], [ext], [type], [format], [hash], [hash:N])"},
+			&cli.StringFlag{Name: "asset-file-names", Aliases: []string{"assetFileNames"}, Usage: "filename pattern for emitted assets and CSS ([name], [path], [ext], [type], [hash], [hash:N])"},
+			&cli.StringFlag{Name: "root-dir", Aliases: []string{"r", "rootDir"}, Usage: "base directory for paths written under the output directory"},
 			&cli.StringFlag{Name: "project", Aliases: []string{"p"}, Usage: "tsconfig.json file or directory"},
 			&cli.StringSliceFlag{Name: "format", Aliases: []string{"f"}, Usage: "output format: esm, cjs, iife, umd (repeatable)"},
 			&cli.StringFlag{Name: "jsx", Usage: "JSX transform: react, react-jsx, react-jsxdev, preserve, or react-native"},
-			&cli.StringFlag{Name: "global-name", Aliases: []string{"g"}, Usage: "global variable name for iife/umd"},
+			&cli.StringFlag{Name: "global-name", Aliases: []string{"g", "globalName"}, Usage: "global variable name for iife/umd"},
 			&cli.StringSliceFlag{Name: "conditions", Usage: "extra package.json exports conditions (repeatable)"},
 			&cli.StringSliceFlag{Name: "alias", Usage: "import alias from=to (repeatable)"},
 			&cli.StringSliceFlag{Name: "define", Usage: "replace a free reference KEY=EXPR (repeatable)"},
@@ -56,12 +56,12 @@ func run(args []string, stderr, stdout io.Writer) error {
 			&cli.BoolFlag{Name: "dts", Usage: "write .d.ts files for per-module output"},
 			&cli.StringSliceFlag{Name: "external", Usage: "package left unbundled (repeatable)"},
 			&cli.StringFlag{Name: "mode", Usage: "output layout: app (one bundle per entry) or lib (one file per module)"},
-			&cli.BoolFlag{Name: "bundle", Aliases: []string{"bundle-node-modules"}, Usage: "bundle bare package imports in library output"},
-			&cli.StringFlag{Name: "deps-dir", Usage: "directory for bundled packages in library output (default node_modules)"},
-			&cli.StringFlag{Name: "cache-dir", Usage: "directory for transpile cache"},
+			&cli.BoolFlag{Name: "bundle", Usage: "bundle bare package imports in library output"},
+			&cli.StringFlag{Name: "deps-dir", Aliases: []string{"depsDir"}, Usage: "directory for bundled packages in library output (default node_modules)"},
+			&cli.StringFlag{Name: "cache-dir", Aliases: []string{"cacheDir"}, Usage: "directory for transpile cache"},
 			&cli.IntFlag{Name: "concurrency", Aliases: []string{"j"}, Usage: "workers for loading, rewriting, and minifying; 0 uses one per CPU, 1 runs every stage inline", Value: 0},
 			&cli.BoolFlag{Name: "manifest", Usage: "write manifest.json of emitted assets"},
-			&cli.StringFlag{Name: "public-path", Usage: "URL prefix for emitted assets"},
+			&cli.StringFlag{Name: "public-path", Aliases: []string{"publicPath"}, Usage: "URL prefix for emitted assets"},
 		},
 		Writer:         stdout,
 		ErrWriter:      stderr,
@@ -72,7 +72,7 @@ func run(args []string, stderr, stdout io.Writer) error {
 }
 
 // hoistFlags moves options ahead of the entries. The CLI stops reading options at the first entry,
-// so "build index.html --outdir dist" would otherwise take --outdir for another entry. Options keep
+// so "build index.html --out-dir dist" would otherwise take --out-dir for another entry. Options keep
 // their order among themselves, and so do entries, which is what repeatable output paths rely on.
 func hoistFlags(flags []cli.Flag, args []string) []string {
 	valued := map[string]bool{}
@@ -108,7 +108,7 @@ func hoistFlags(flags []cli.Flag, args []string) []string {
 }
 
 // optionName returns the name an option token refers to, and whether the token already carries its
-// value as in "--outdir=dist".
+// value as in "--out-dir=dist".
 func optionName(arg string) (string, bool) {
 	name := strings.TrimLeft(arg, "-")
 	if before, _, ok := strings.Cut(name, "="); ok {
@@ -136,7 +136,7 @@ func warnIgnoredFlags(c *cli.Context, opts *bundler.Options, out bundler.OutputO
 	if opts.Mode != bundler.ModeApp {
 		return
 	}
-	if opts.BundleNodeModules {
+	if opts.Bundle {
 		fmt.Fprintln(c.App.ErrWriter, "build: warning: --bundle has no effect in app mode, package imports are bundled already")
 	}
 	if out.DepsDir != "" {
@@ -151,10 +151,10 @@ func warnIgnoredFlags(c *cli.Context, opts *bundler.Options, out bundler.OutputO
 }
 
 func action(c *cli.Context) error {
-	outfiles := c.StringSlice("outfile")
-	outdirs := c.StringSlice("outdir")
+	outfiles := c.StringSlice("out-file")
+	outdirs := c.StringSlice("out-dir")
 	if len(outfiles) > 0 && len(outdirs) > 0 {
-		return errors.New("--outfile and --outdir cannot both be set")
+		return errors.New("--out-file and --out-dir cannot both be set")
 	}
 	explicitMode, err := resolveMode(c.String("mode"))
 	if err != nil {
@@ -180,16 +180,16 @@ func action(c *cli.Context) error {
 		DepsDir:        c.String("deps-dir"),
 	}
 	base := bundler.Options{
-		External:          c.StringSlice("external"),
-		BundleNodeModules: c.Bool("bundle"),
-		Conditions:        c.StringSlice("conditions"),
-		Alias:             alias,
-		Define:            define,
-		Drop:              c.StringSlice("drop"),
-		Minify:            c.Bool("minify"),
-		CacheDir:          c.String("cache-dir"),
-		Concurrency:       c.Int("concurrency"),
-		RootDir:           c.String("root-dir"),
+		External:    c.StringSlice("external"),
+		Bundle:      c.Bool("bundle"),
+		Conditions:  c.StringSlice("conditions"),
+		Alias:       alias,
+		Define:      define,
+		Drop:        c.StringSlice("drop"),
+		Minify:      c.Bool("minify"),
+		CacheDir:    c.String("cache-dir"),
+		Concurrency: c.Int("concurrency"),
+		RootDir:     c.String("root-dir"),
 
 		Entries: entries}
 	compilerOpts, err := applyTSConfig(c, &base, &baseOutput)
@@ -225,10 +225,10 @@ func action(c *cli.Context) error {
 		}
 		entryCount := len(base.Entries)
 		if entryCount == 0 {
-			return errors.New("--outfile requires at least one entry")
+			return errors.New("--out-file requires at least one entry")
 		}
 		if !templated && entryCount != 1 {
-			return fmt.Errorf("--outfile requires a single entry, got %d", entryCount)
+			return fmt.Errorf("--out-file requires a single entry, got %d", entryCount)
 		}
 		if len(outfiles) > 1 {
 			cleaned, err := uniqueFiles(outfiles)
@@ -236,17 +236,17 @@ func action(c *cli.Context) error {
 				return err
 			}
 			if len(cleaned) != len(outfiles) {
-				return errors.New("duplicate --outfile paths")
+				return errors.New("duplicate --out-file paths")
 			}
 		}
 		switch {
 		case explicitMode == bundler.ModeApp:
 			if entryCount != 1 {
-				return errors.New("--mode app with --outfile needs a single entry; use --outdir for several entries")
+				return errors.New("--mode app with --out-file needs a single entry; use --out-dir for several entries")
 			}
 			base.Mode = bundler.ModeApp
 		case explicitMode == bundler.ModeLib:
-			return errors.New("--mode lib needs --outdir; --outfile writes a single bundle")
+			return errors.New("--mode lib needs --out-dir; --out-file writes a single bundle")
 		case entryCount == 1:
 			base.Mode = bundler.ModeApp
 		default:
@@ -275,7 +275,7 @@ func action(c *cli.Context) error {
 		}
 	}
 	if baseOutput.EntryFileNames != "" && len(outdirs) == 0 && baseOutput.OutDir == "" {
-		return errors.New("--entry-file-names requires --outdir")
+		return errors.New("--entry-file-names requires --out-dir")
 	}
 	plan, err := planOutputs(outputDir, outdirs, formatList(explicitFormats, formatSet, baseOutput.Format), baseOutput, baseOutput.OutDir)
 	if err != nil {

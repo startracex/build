@@ -29,7 +29,7 @@ build --project tsconfig.json
 build -o dist/app.mjs src/index.ts
 ```
 
-Both `-o`/`--outfile` and `--outdir` are repeatable. With a single explicit path and several `--format` values, that path is used as a base and the extension is derived per format:
+Both `-o`/`--out-file` and `--out-dir` are repeatable; the tsc-style `--outFile`/`--outDir` are accepted as aliases. With a single explicit path and several `--format` values, that path is used as a base and the extension is derived per format:
 
 ```bash
 build -o dist/index.js --format esm --format cjs src/index.ts
@@ -46,17 +46,17 @@ build -o 'dist/[name].cjs' --format cjs src/
 build -o 'dist/[name].[hash:8].js' src/
 ```
 
-For directory outputs, use the independent `--entry-file-names` flag; the pattern is joined with `--outdir`. It names entry files in both library and split app output:
+For directory outputs, use the independent `--entry-file-names` flag; the pattern is joined with `--out-dir`. It names entry files in both library and split app output:
 
 ```bash
-build --outdir dist --entry-file-names '[name].[hash:8].js' src/
-build --outdir dist --entry-file-names '[path].js' src/
+build --out-dir dist --entry-file-names '[name].[hash:8].js' src/
+build --out-dir dist --entry-file-names '[path].js' src/
 ```
 
 Split app output also accepts `--chunk-file-names` for dynamic, shared, and manual chunks, and `--asset-file-names` for `?url` assets and entry CSS. Chunk imports are rewritten relative to the importing file, so a pattern may put entries and chunks in different directories:
 
 ```bash
-build --mode app --outdir dist \
+build --mode app --out-dir dist \
   --entry-file-names 'entries/[name].[hash:8].[ext]' \
   --chunk-file-names 'js/[name]-[hash:8].[ext]' \
   --asset-file-names 'media/[name]-[hash:8].[ext]' src/index.ts
@@ -65,7 +65,7 @@ build --mode app --outdir dist \
 `[type]` expands to `entry`, `chunk`, or `asset`, so one shape can categorize every emitted file:
 
 ```bash
-build --mode app --outdir dist \
+build --mode app --out-dir dist \
   --entry-file-names '[type]/[name].[ext]' \
   --chunk-file-names '[type]/[name]-[hash:8].[ext]' \
   --asset-file-names '[type]/[name]-[hash:8].[ext]' src/index.ts
@@ -89,7 +89,7 @@ A file that both a module imports and a page references is emitted once, under o
 Pages and the files they reference are deduplicated: two pages sharing a script or a stylesheet emit it once. The page itself joins `Result.Files` before `GenerateBundle` runs, so a plugin can rewrite it and `--manifest` lists it.
 
 ```bash
-build --outdir dist index.html
+build --out-dir dist index.html
 ```
 
 The HTML directory is used as the default root for emitted paths, unless `rootDir` is set in `tsconfig.json` or `--root-dir` is passed.
@@ -100,9 +100,9 @@ An HTML entry implies app mode, so `--mode` is optional here:
 
 ```bash
 # one bundle per script, in the asset directory: dist/index.html + dist/assets/app-xxxxxxxx.js
-build --outdir dist index.html
+build --out-dir dist index.html
 # one file per module, if you really want the library layout behind a page
-build --outdir dist --mode lib index.html
+build --out-dir dist --mode lib index.html
 ```
 
 A page imported from a module is a plain asset, not an entry: the build emits a hashed copy and yields its URL, and `?raw` yields the text.
@@ -121,33 +121,33 @@ Output paths and `--format` are paired from the right: the last path takes the l
 
 ```bash
 # dist/a -> esm, dist/b -> cjs
-build --outdir dist/a --outdir dist/b --format esm --format cjs src/index.ts
+build --out-dir dist/a --out-dir dist/b --format esm --format cjs src/index.ts
 
 # dist/b -> cjs, dist/a -> esm (missing format filled on the left)
-build --outdir dist/a --outdir dist/b --format cjs src/index.ts
+build --out-dir dist/a --out-dir dist/b --format cjs src/index.ts
 
 # dist/a/cjs (derived), dist/a -> esm, dist/b -> cjs
-build --outdir dist/a --outdir dist/b --format cjs --format esm --format cjs src/index.ts
+build --out-dir dist/a --out-dir dist/b --format cjs --format esm --format cjs src/index.ts
 ```
 
-`--outfile` and `--outdir` remain mutually exclusive. Single-file output still requires exactly one entry.
+`--out-file` and `--out-dir` remain mutually exclusive. Single-file output still requires exactly one entry.
 
 ### Library / multi-entry / split
 
 ```bash
 # library (default): one file per module
-build --outdir dist src/index.ts
-build --outdir dist --format esm --format cjs "src/**/*.ts"
-build --outdir dist a.ts b.ts
+build --out-dir dist src/index.ts
+build --out-dir dist --format esm --format cjs "src/**/*.ts"
+build --out-dir dist a.ts b.ts
 # app: one bundle per entry, modules shared by several entries → chunks/shared-*.js
-build --mode app --outdir dist src/index.ts a.ts b.ts
+build --mode app --out-dir dist src/index.ts a.ts b.ts
 # app: import() targets → chunks/*.js
-build --mode app --outdir dist src/index.ts
+build --mode app --out-dir dist src/index.ts
 ```
 
-`--mode` picks the output layout: `app` writes one bundle per entry and inlines package imports, `lib` writes one file per module and leaves package imports external. It is inferred when omitted: an HTML entry is `app`, `--outfile` with a single entry is `app`, and everything else is `lib`. The flag still matters for a plain source entry, which can go either way — a script that a page loads later, or a demo, wants `app`, while a package wants `lib`.
+`--mode` picks the output layout: `app` writes one bundle per entry and inlines package imports, `lib` writes one file per module and leaves package imports external. It is inferred when omitted: an HTML entry is `app`, `--out-file` with a single entry is `app`, and everything else is `lib`. The flag still matters for a plain source entry, which can go either way — a script that a page loads later, or a demo, wants `app`, while a package wants `lib`.
 
-Splitting follows the mode. In `app` mode with `--outdir` every `import()` target becomes its own chunk, so the dynamic import stays lazy; modules shared by several entries go to `chunks/shared-*.js`. In `lib` mode nothing is split and `import()` stays a real dynamic import of the emitted file. The one exception is `app` mode with `--outfile`: a single file cannot hold chunks, so the `import()` target is inlined into the bundle.
+Splitting follows the mode. In `app` mode with `--out-dir` every `import()` target becomes its own chunk, so the dynamic import stays lazy; modules shared by several entries go to `chunks/shared-*.js`. In `lib` mode nothing is split and `import()` stays a real dynamic import of the emitted file. The one exception is `app` mode with `--out-file`: a single file cannot hold chunks, so the `import()` target is inlined into the bundle.
 
 Passing files on the command line without `-p` ignores `tsconfig.json`. With `-p`, explicit files are used as the entries while compiler options are read from that `tsconfig.json`.
 
@@ -155,9 +155,9 @@ Bundled packages (`--bundle`) are written one file per module, like the rest of 
 
 ```bash
 # dist/vendor/<package>/... instead of dist/node_modules/<package>/...
-build --outdir dist --bundle --deps-dir vendor src/index.ts
+build --out-dir dist --bundle --deps-dir vendor src/index.ts
 # flatten every file into one directory (duplicate stems get -2, -3, ...)
-build --outdir dist --bundle --entry-file-names '[name].js' src/index.ts
+build --out-dir dist --bundle --entry-file-names '[name].js' src/index.ts
 ```
 
 Leaving a package external (`--external pkg`) or using `--mode app`, which inlines packages into the entry bundle, avoids per-module dependency files entirely.
@@ -186,11 +186,13 @@ The compiler options that change the output are read from `tsconfig.json`. They 
 | `customConditions` | Extra `package.json` `"exports"` conditions. |
 | `removeComments`, `preserveConstEnums`, `newLine` | Output shape of the emitted JavaScript. |
 
+Every multi-word flag also accepts a camelCase alias (for example `--rootDir` for `--root-dir`); the table lists them.
+
 | Flag | Meaning |
 | --- | --- |
-| `-o`, `--outfile` | Single-file bundle path (repeatable). Supports `[name]`, `[path]`, `[format]`, `[hash]`, and `[hash:N]` placeholders; with a placeholder, several modules emit one file per module. |
-| `--outdir` | Directory for per-module or split output (repeatable). |
-| `--entry-file-names` | Filename pattern for entry files in `--outdir` output: `[name]`, `[path]`, `[ext]`, `[type]`, `[format]`, `[hash]`, `[hash:N]`. Ignored with `--outfile`. Defaults to `assets/[name]-[hash].js` in a page build. |
+| `-o`, `--out-file`, `--outFile` | Single-file bundle path (repeatable). Supports `[name]`, `[path]`, `[format]`, `[hash]`, and `[hash:N]` placeholders; with a placeholder, several modules emit one file per module. |
+| `-d`, `--out-dir`, `--outDir` | Directory for per-module or split output (repeatable). |
+| `--entry-file-names` | Filename pattern for entry files in `--out-dir` output: `[name]`, `[path]`, `[ext]`, `[type]`, `[format]`, `[hash]`, `[hash:N]`. Ignored with `--out-file`. Defaults to `assets/[name]-[hash].js` in a page build. |
 | `--chunk-file-names` | Filename pattern for split chunks (dynamic, shared, manual): same placeholders with `[type]` = `chunk`; defaults to the `chunks/` layout, or to `assets/` in a page build. |
 | `--asset-file-names` | Filename pattern for emitted `?url` assets and entry CSS: `[name]`, `[path]`, `[ext]`, `[type]` = `asset`, `[hash]`, `[hash:N]`; defaults to the source-relative path with a content hash, or to `assets/[name]-[hash].[ext]` in a page build. |
 | `-r`, `--root-dir` | Base directory for paths written under the output dir. Defaults to tsconfig `rootDir`, then the common source directory. |
@@ -200,8 +202,8 @@ The compiler options that change the output are read from `tsconfig.json`. They 
 | `--global-name` | Required for `iife` / `umd`. |
 | `--jsx` | `react`, `react-jsx`, `react-jsxdev`, `preserve`, or `react-native`. `preserve` and `react-native` keep JSX syntax in the output. |
 | `--external` | Leave a package unbundled (repeatable). |
-| `--mode` | Output layout: `app` (one bundle per entry, packages inlined, `import()` split into chunks, no `.d.ts`) or `lib` (one file per module, packages external by default, nothing split). Inferred when omitted: an HTML entry or a single `--outfile` entry is `app`, everything else is `lib`. |
-| `--bundle` | Bundle bare package imports in library output instead of leaving them external (alias `--bundle-node-modules`). |
+| `--mode` | Output layout: `app` (one bundle per entry, packages inlined, `import()` split into chunks, no `.d.ts`) or `lib` (one file per module, packages external by default, nothing split). Inferred when omitted: an HTML entry or a single `--out-file` entry is `app`, everything else is `lib`. |
+| `--bundle` | Bundle bare package imports in library output instead of leaving them external. |
 | `--deps-dir` | Directory for bundled packages in library output. Empty keeps `node_modules/<package>/...`; `--deps-dir vendor` writes `vendor/<package>/...`. |
 | `--conditions` | Extra `package.json` `"exports"` conditions (repeatable). They are used as given; the resolver never adds a platform-specific condition or changes `moduleResolution`. |
 | `--alias` | Specifier prefix mapping `from=to` (repeatable). |
@@ -240,9 +242,9 @@ Not done here: preprocessors (`.scss`, `.sass`, `.less` are copied, not compiled
 
 ### App multi-entry and splitting
 
-- Single entry + `--outfile`: one linked file (IIFE/UMD need `--global-name`). The `import()` target is inlined into it, since a single file cannot hold chunks.
-- App mode + `--outdir`: one bundle per entry; modules shared by several entries go to `chunks/shared-*.js`, and every `import()` target goes to `chunks/*.js`. An HTML entry replaces those defaults with the `assets/` layout described above.
-- Library mode (`--outdir`) leaves bare package imports external by default; `--bundle` emits package files as regular modules instead.
+- Single entry + `--out-file`: one linked file (IIFE/UMD need `--global-name`). The `import()` target is inlined into it, since a single file cannot hold chunks.
+- App mode + `--out-dir`: one bundle per entry; modules shared by several entries go to `chunks/shared-*.js`, and every `import()` target goes to `chunks/*.js`. An HTML entry replaces those defaults with the `assets/` layout described above.
+- Library mode (`--out-dir`) leaves bare package imports external by default; `--bundle` emits package files as regular modules instead.
 - `Options.ManualChunks` can force modules into named chunks by path substring.
 - IIFE/UMD: single entry only.
 

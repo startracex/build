@@ -188,7 +188,7 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 		Alias:           opts.Alias,
 		External:        opts.External,
 		Format:          string(loadFormat),
-		LibBuild:        outMode == ModeLib && !opts.BundleNodeModules,
+		LibBuild:        outMode == ModeLib && !opts.Bundle,
 		EntryDir:        filepath.Dir(entry),
 		Conditions:      opts.Conditions,
 		Mode:            resolution,

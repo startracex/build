@@ -19,7 +19,7 @@ const (
 	FormatUMD  = "umd"
 )
 
-// DeriveOutFile picks an extension for dual-format outfile emission; the result uses the host separator.
+// DeriveOutFile picks an extension for dual-format out-file emission; the result uses the host separator.
 func DeriveOutFile(base string, format string) string {
 	dir := filepath.Dir(base)
 	stem := modpath.BaseStem(base)
@@ -40,7 +40,7 @@ func DeriveOutFile(base string, format string) string {
 	}
 }
 
-// DeriveOutDir nests format under a shared outdir for multi-format lib builds; the result uses the host separator.
+// DeriveOutDir nests format under a shared out-dir for multi-format lib builds; the result uses the host separator.
 func DeriveOutDir(base string, format string) string {
 	return filepath.Native(filepath.Join(base, string(format)))
 }
@@ -112,7 +112,7 @@ func RenderEntryFileName(pattern, name, path, format, hash string) string {
 	return RenderFileName(pattern, FileNameParts{Name: name, Path: path, Format: format, Hash: hash})
 }
 
-// ValidateOutputPaths checks outfile/outdir constraints for one emit target.
+// ValidateOutputPaths checks out-file/out-dir constraints for one emit target.
 func ValidateOutputPaths(outFile, outDir string) error {
 	if outFile != "" && outDir != "" {
 		return fmt.Errorf("outfile and outdir cannot both be set on one output")

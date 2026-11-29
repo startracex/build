@@ -179,7 +179,7 @@ if (m.both() !== "AA") process.exit(1);
 	}
 }
 
-func TestBundleNodeModulesLibrary(t *testing.T) {
+func TestBundleLibrary(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), `import { secret } from "pkg"; export const value = secret;`)
 	writeFile(t, filepath.Join(dir, "node_modules", "pkg", "package.json"), `{"name":"pkg","type":"module","main":"index.js"}`)
@@ -191,7 +191,7 @@ func TestBundleNodeModulesLibrary(t *testing.T) {
 		Outputs: []OutputOptions{{
 			OutDir: out,
 		}},
-		BundleNodeModules: true,
+		Bundle: true,
 	})
 	if err != nil {
 		t.Fatal(err)

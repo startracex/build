@@ -121,8 +121,8 @@ type Options struct {
 	Outputs []OutputOptions
 	// Plugins run Resolve/Load/Transform/GenerateBundle hooks; resolve/load take the first ok, others chain.
 	Plugins []plugin.Plugin
-	// BundleNodeModules keeps bare package imports inside library-mode output.
-	BundleNodeModules bool
+	// Bundle keeps bare package imports inside library-mode output.
+	Bundle bool
 	// Concurrency caps the workers used for loading modules, rewriting them, and minifying output.
 	// Zero means one worker per CPU; a negative value or 1 runs every stage inline, in a fixed order.
 	Concurrency int

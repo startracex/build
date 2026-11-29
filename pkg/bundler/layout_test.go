@@ -29,7 +29,7 @@ export const out = helper();
 			OutDir:  out,
 			DepsDir: "vendor",
 		}},
-		BundleNodeModules: true,
+		Bundle: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -113,9 +113,9 @@ export const out = tiny.x;
 			OutDir:    out,
 			SourceMap: &sourcemapFlag,
 		}},
-		BundleNodeModules: true,
-		CompilerOptions:   compiler,
-		Drop:              []string{"console"},
+		Bundle:          true,
+		CompilerOptions: compiler,
+		Drop:            []string{"console"},
 	})
 	if err != nil {
 		t.Fatal(err)
