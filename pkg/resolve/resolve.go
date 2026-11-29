@@ -585,6 +585,9 @@ func packageSpecifier(spec string) (name, sub string, ok bool) {
 	if spec == "" || pathutil.IsPathLike(spec) || strings.HasPrefix(spec, "node:") {
 		return "", "", false
 	}
+	if strings.HasPrefix(spec, "#") {
+		return "", "", false
+	}
 	if strings.Contains(spec, ":") {
 		return "", "", false
 	}

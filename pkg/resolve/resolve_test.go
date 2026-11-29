@@ -178,3 +178,35 @@ func TestResolveHookNotCached(t *testing.T) {
 		t.Fatalf("resolve hook calls = %d, want 2", got)
 	}
 }
+
+// TestSubpathImportStaysInternal covers a "#" specifier, which the nearest package.json "imports"
+// field maps to a file in this project. It is not a dependency, so library mode must not mark it
+// external: an external "#util" would survive into the output, where only that package can resolve it.
+func TestSubpathImportStaysInternal(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		abs := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("package.json", `{"name":"app","imports":{"#util":"./src/util.ts"}}`)
+	write("src/util.ts", "export const util = 1;\n")
+	write("src/main.ts", "import { util } from \"#util\";\n")
+
+	want := filepath.ToSlash(filepath.Join(dir, "src", "util.ts"))
+	for _, lib := range []bool{false, true} {
+		res, err := New(Config{EntryDir: dir, CWD: dir, LibBuild: lib})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, external, err := res.Resolve(filepath.Join(dir, "src", "main.ts"), "#util")
+		if err != nil || external || got != want {
+			t.Fatalf("lib=%v: resolve #util = %q, external=%v, err=%v", lib, got, external, err)
+		}
+	}
+}
