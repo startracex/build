@@ -45,7 +45,13 @@ func wrapIIFE(js string, globalName string) string {
 	}
 	body := ensureCJSBody(strings.TrimSpace(js))
 	return fmt.Sprintf(
-		"var %s = (function () {\n  var exports = {};\n  var module = { exports: exports };\n%s\n  return module.exports;\n})();\n",
+		`var %s = (function () {
+  var exports = {};
+  var module = { exports: exports };
+%s
+  return module.exports;
+})();
+`,
 		name,
 		indentBlock(body, "  "),
 	)
