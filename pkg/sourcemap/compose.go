@@ -72,23 +72,17 @@ func Compose(outer, inner *Map, fallbackContent string) *Map {
 	if mapped == 0 {
 		return inner
 	}
-	raw := map[string]any{
-		"version":        3,
-		"sources":        nonNil(sources),
-		"names":          []string{},
-		"mappings":       encodeMappingsCol(points),
-		"sourcesContent": contents,
-	}
+	extra := make(map[string]any, 2)
 	if file := inMap.file; file != "" {
-		raw["file"] = file
+		extra["file"] = file
 	} else if outMap.file != "" {
-		raw["file"] = outMap.file
+		extra["file"] = outMap.file
 	}
 	// The composed sources are the outer map's sources, so its sourceRoot still applies.
 	if outMap.sourceRoot != "" {
-		raw["sourceRoot"] = outMap.sourceRoot
+		extra["sourceRoot"] = outMap.sourceRoot
 	}
-	buf, err := marshalMap(raw)
+	buf, err := encodeMapJSON(sources, contents, encodeMappingsCol(points), extra)
 	if err != nil {
 		return inner
 	}
@@ -240,15 +234,7 @@ func ComposeLinked(fs vfs.FS, js, fileName string, modules []ModuleMap) *Map {
 	for i, name := range sources {
 		content[i] = contents[name]
 	}
-	raw := map[string]any{
-		"version":        3,
-		"file":           fileName,
-		"sources":        nonNil(sources),
-		"names":          []string{},
-		"mappings":       encodeMappingsCol(points),
-		"sourcesContent": content,
-	}
-	buf, err := marshalMap(raw)
+	buf, err := encodeMapJSON(sources, content, encodeMappingsCol(points), map[string]any{"file": fileName})
 	if err != nil {
 		return newMap("{}")
 	}

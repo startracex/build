@@ -32,7 +32,8 @@ type Options struct {
 // Result is the minified text and a map from it back to the input text.
 type Result struct {
 	Code string
-	// Map is nil when Code equals the input.
+	// Map is nil when Code equals the input. Its one source is a placeholder, so the map is meant to be
+	// composed with the map of the input rather than consumed alone.
 	Map *sourcemap.Map
 }
 
@@ -106,7 +107,7 @@ func Minify(src string, opts Options) (Result, error) {
 	if code == src {
 		return Result{Code: code}, nil
 	}
-	m := buildMap(points)
+	m := sourcemap.BuildMap([]string{"minify"}, points)
 	if m != nil && lineOffset != 0 {
 		m = sourcemap.OffsetLines(m, lineOffset)
 	}

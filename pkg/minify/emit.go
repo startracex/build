@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/ast"
 	"github.com/startracex/tsgo/pkg/core"
 	"github.com/startracex/tsgo/pkg/scanner"
@@ -23,7 +24,7 @@ type opaque struct {
 
 // print drops trivia, keeps one space where two tokens would merge, and adds the
 // semicolons that the removed line breaks used to supply.
-func print(src string, org *origin) (string, []mapPoint, error) {
+func print(src string, org *origin) (string, []sourcemap.Point, error) {
 	file, err := parse(src)
 	if err != nil {
 		return "", nil, err
@@ -54,7 +55,7 @@ type printer struct {
 
 	di   int // cursor into drop
 	b    strings.Builder
-	out  []mapPoint
+	out  []sourcemap.Point
 	line int
 	col  int
 	last byte
@@ -139,7 +140,7 @@ func (p *printer) emit(start int, text string) {
 		p.col++
 	}
 	line, col := p.org.at(start)
-	p.out = append(p.out, mapPoint{genLine: p.line, genCol: p.col, srcLine: line, srcCol: col})
+	p.out = append(p.out, sourcemap.Point{GenLine: p.line, GenCol: p.col, SrcLine: line, SrcCol: col})
 	p.b.WriteString(text)
 	p.line, p.col = advance(p.line, p.col, text)
 	p.last = text[len(text)-1]

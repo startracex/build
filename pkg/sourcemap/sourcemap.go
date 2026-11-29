@@ -58,15 +58,7 @@ func AppSourceMap(fs vfs.FS, js, file string) *Map {
 	for i, name := range sources {
 		content[i] = contents[name]
 	}
-	raw := map[string]any{
-		"version":        3,
-		"file":           file,
-		"sources":        nonNil(sources),
-		"names":          []string{},
-		"mappings":       encodeMappings(points),
-		"sourcesContent": content,
-	}
-	buf, err := marshalMap(raw)
+	buf, err := encodeMapJSON(sources, content, encodeMappings(points), map[string]any{"file": file})
 	if err != nil {
 		return newMap("{}")
 	}
@@ -171,16 +163,10 @@ func IdentitySourceMap(file, sourceName, sourceContent, outputDir, sourceAbs str
 	if outputDir != "" && sourceAbs != "" {
 		name = sourceMapSource(outputDir, sourceAbs)
 	}
-	raw := map[string]any{
-		"version":        3,
-		"file":           file,
-		"sourceRoot":     "",
-		"sources":        []string{name},
-		"names":          []string{},
-		"mappings":       string(buf),
-		"sourcesContent": []string{sourceContent},
-	}
-	out, err := marshalMap(raw)
+	out, err := encodeMapJSON([]string{name}, []string{sourceContent}, string(buf), map[string]any{
+		"file":       file,
+		"sourceRoot": "",
+	})
 	if err != nil {
 		return newMap("{}")
 	}

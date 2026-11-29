@@ -410,11 +410,15 @@ func decodePoints(t *testing.T, raw string) []mapPointCol {
 	return points
 }
 
+// testBase64Digits is spelled out here rather than shared with the encoder, so a wrong table in the
+// encoder cannot also corrupt the check that is meant to catch it.
+const testBase64Digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
 func decodeVLQ(part string) ([]int, bool) {
 	var out []int
 	value, shift := 0, 0
 	for i := 0; i < len(part); i++ {
-		digit := strings.IndexByte(base64Digits, part[i])
+		digit := strings.IndexByte(testBase64Digits, part[i])
 		if digit < 0 {
 			return nil, false
 		}
