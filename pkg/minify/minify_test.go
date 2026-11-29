@@ -11,11 +11,30 @@ import (
 
 func minified(t *testing.T, src string, opts Options) string {
 	t.Helper()
-	res, err := Minify(src, opts)
+	res, err := Minify("input.js", src, opts)
 	if err != nil {
 		t.Fatalf("minify: %v", err)
 	}
 	return res.Code
+}
+
+func TestMinifyMapUsesFileName(t *testing.T) {
+	res, err := Minify("src/input.js", "const alpha = 1; console.log(alpha);", Options{Compress: true, Mangle: true})
+	if err != nil {
+		t.Fatalf("minify: %v", err)
+	}
+	if res.Map == nil {
+		t.Fatal("expected a source map")
+	}
+	var raw struct {
+		Sources []string `json:"sources"`
+	}
+	if err := json.Unmarshal([]byte(res.Map.JSON()), &raw); err != nil {
+		t.Fatalf("parse map: %v", err)
+	}
+	if len(raw.Sources) != 1 || raw.Sources[0] != "src/input.js" {
+		t.Fatalf("sources = %v, want [src/input.js]", raw.Sources)
+	}
 }
 
 // TestPrintDropsRedundantSemicolons pins where a statement terminator can go:
@@ -334,17 +353,17 @@ func TestMinifyEmptyAndShebang(t *testing.T) {
 }
 
 func TestMinifyReportsSyntaxError(t *testing.T) {
-	if _, err := Minify("const = ;", Options{}); err == nil {
+	if _, err := Minify("input.js", "const = ;", Options{}); err == nil {
 		t.Fatal("expected a syntax error")
 	}
-	if _, err := Minify("const a = <div />;", Options{}); err == nil {
+	if _, err := Minify("input.js", "const a = <div />;", Options{}); err == nil {
 		t.Fatal("expected JSX to be rejected")
 	}
 }
 
 func TestSourceMapPointsAtInput(t *testing.T) {
 	src := "const  alpha  =  1 ;\nfunction  beta ( gamma ) {  return  alpha  +  gamma  }\n"
-	res, err := Minify(src, Options{})
+	res, err := Minify("input.js", src, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -749,7 +768,7 @@ func TestMinifyKeepsSemantics(t *testing.T) {
 	for name, src := range semanticsPrograms {
 		want := runNode(t, node, src)
 		for _, opts := range optionSets {
-			res, err := Minify(src, opts)
+			res, err := Minify("input.js", src, opts)
 			if err != nil {
 				t.Fatalf("%s %+v: %v", name, opts, err)
 			}

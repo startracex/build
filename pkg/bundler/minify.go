@@ -58,7 +58,7 @@ func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}
 		// An IIFE declares its global name as a top-level var; renaming it would break consumers.
 		// The wrapped body is function scoped and still mangled.
 		_, mt := mangleTopLevel[file.Path]
-		res, err := minify.Minify(code, minify.Options{
+		res, err := minify.Minify(file.Path, code, minify.Options{
 			Compress:       true,
 			Mangle:         true,
 			MangleTopLevel: mt,

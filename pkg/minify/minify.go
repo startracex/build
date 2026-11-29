@@ -30,8 +30,7 @@ type Options struct {
 // Result is the minified text and a map from it back to the input text.
 type Result struct {
 	Code string
-	// Map is nil when Code equals the input. Its one source is a placeholder,
-	// so the map is meant to be composed with the map of the input rather than consumed alone.
+	// Map is nil when Code equals the input. Its one source is the input file name.
 	Map *sourcemap.Map
 }
 
@@ -39,8 +38,8 @@ type Result struct {
 const maxCompressPasses = 8
 
 // Minify parses src as JavaScript and returns its compact form.
-// JSX in the input is rejected, so callers must transform it before minifying.
-func Minify(src string, opts Options) (Result, error) {
+// fileName names the input in the returned map; JSX is rejected, so transform it before minifying.
+func Minify(fileName, src string, opts Options) (Result, error) {
 	if strings.TrimSpace(src) == "" {
 		return Result{Code: src}, nil
 	}
@@ -105,7 +104,11 @@ func Minify(src string, opts Options) (Result, error) {
 	if code == src {
 		return Result{Code: code}, nil
 	}
-	m := sourcemap.BuildMap([]string{"minify"}, points)
+	var sources []string
+	if fileName != "" {
+		sources = append(sources, fileName)
+	}
+	m := sourcemap.BuildMap(sources, points)
 	if m != nil && lineOffset != 0 {
 		m = sourcemap.OffsetLines(m, lineOffset)
 	}

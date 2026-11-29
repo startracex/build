@@ -470,9 +470,6 @@ func minifyFunc(_ js.Value, args []js.Value) (out any) {
 			out = map[string]any{"error": fmt.Sprintf("minify: %v", r)}
 		}
 	}()
-	if len(args) == 0 || args[0].IsUndefined() || args[0].IsNull() || args[0].Type() != js.TypeString {
-		return map[string]any{"error": "minify: file name must be a string"}
-	}
 	fileName := stringValue(args[0])
 	code := ""
 	if len(args) > 1 {
@@ -494,7 +491,7 @@ func minifyFunc(_ js.Value, args []js.Value) (out any) {
 			opts.MangleTopLevel = *v
 		}
 	}
-	result, err := minify.Minify(code, opts)
+	result, err := minify.Minify(fileName, code, opts)
 	if err != nil {
 		return map[string]any{"error": fmt.Sprintf("minify %s: %v", fileName, err)}
 	}

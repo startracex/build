@@ -74,7 +74,7 @@ export async function build(options: BuildOptions = {}): Promise<BuildResult> {
 /** Transpiles one source file without writing it. */
 export async function transform(
   fileName: string,
-  code = "",
+  code: string,
   compilerOptions?: any,
 ): Promise<TransformResult> {
   const runtime = await createRuntime();
