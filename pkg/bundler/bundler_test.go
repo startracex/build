@@ -1688,6 +1688,71 @@ console.log("JS_SIDE_EFFECT");
 	}
 }
 
+func TestUnusedImportKeepsSideEffects(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.js"), `
+import { unused } from "./effect.js";
+export const value = 1;
+`)
+	writeFile(t, filepath.Join(dir, "effect.js"), `
+console.log("UNUSED_IMPORT_EFFECT");
+export function unused() { return 1; }
+`)
+	code, err := Bundle(context.Background(), Options{
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.js")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(code, "UNUSED_IMPORT_EFFECT") {
+		t.Fatalf("an unused import dropped the module's side effects:\n%s", code)
+	}
+	if strings.Contains(code, "function unused") {
+		t.Fatalf("an unused import kept the export it never used:\n%s", code)
+	}
+}
+
+func TestUnusedImportDroppedWhenPackageHasNoSideEffects(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "pkg", "package.json"), `{"sideEffects":false}`)
+	writeFile(t, filepath.Join(dir, "index.js"), `
+import { unused } from "./pkg/effect.js";
+export const value = 1;
+`)
+	writeFile(t, filepath.Join(dir, "pkg", "effect.js"), `
+console.log("PACKAGE_EFFECT");
+export function unused() { return 1; }
+`)
+	code, err := Bundle(context.Background(), Options{
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.js")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(code, "PACKAGE_EFFECT") {
+		t.Fatalf(`a package with "sideEffects":false kept its effects:\n%s`, code)
+	}
+}
+
+func TestUnusedReexportKeepsSideEffects(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "mod.js"), `
+console.log("REEXPORT_EFFECT");
+export function f() { return 1; }
+`)
+	writeFile(t, filepath.Join(dir, "barrel.js"), `export { f } from "./mod.js";`)
+	writeFile(t, filepath.Join(dir, "index.js"), `
+import { f } from "./barrel.js";
+export const value = 1;
+`)
+	code, err := Bundle(context.Background(), Options{
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.js")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(code, "REEXPORT_EFFECT") {
+		t.Fatalf("an unused re-export dropped the module's side effects:\n%s", code)
+	}
+}
+
 func TestOutputsHaveIndependentEmitSettings(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 1;`)

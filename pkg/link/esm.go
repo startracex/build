@@ -282,12 +282,18 @@ func (m *esModule) declareImport(stmt *ast.Node) error {
 			return nil
 		}
 		id := modpath.ModuleID(resolved)
-		m.sideImps = append(m.sideImps, id)
+		m.addSideImp(id)
 		return nil
 	}
 	clause := decl.ImportClause.AsImportClause()
 	if clause.PhaseModifier == ast.KindTypeKeyword {
 		return nil
+	}
+	if !external && chunkExt == "" && resolved != "" {
+		// A named import still runs the module it names, so its side effects stay in the bundle
+		// even when no binding is used; that is what makes dropping the statement safe.
+		// A package that declares no side effects is skipped when the module is instantiated.
+		m.addSideImp(modpath.ModuleID(resolved))
 	}
 	add := func(local, imported string, namespace bool) {
 		useSpec := spec
@@ -382,6 +388,9 @@ func (m *esModule) declareExport(stmt *ast.Node) error {
 	from := ""
 	if !external {
 		from = modpath.ModuleID(resolved)
+		// A re-export still evaluates the module it names,
+		// so its side effects stay in the bundle even when no export of it is used.
+		m.addSideImp(from)
 	}
 	if decl.ExportClause == nil {
 		if external {
@@ -585,6 +594,17 @@ func (m *esModule) need(id string) {
 		return
 	}
 	m.needed = append(m.needed, id)
+}
+
+// addSideImp records a module whose side effects this one keeps when it runs.
+func (m *esModule) addSideImp(id string) {
+	if id == "" || id == m.id {
+		return
+	}
+	if slices.Contains(m.sideImps, id) {
+		return
+	}
+	m.sideImps = append(m.sideImps, id)
 }
 
 func markLocal(mods map[string]*esModule, m *esModule, name string) error {
