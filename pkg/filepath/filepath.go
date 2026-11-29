@@ -1,8 +1,3 @@
-// Package filepath replaces path/filepath with slash-based paths a vfs.FS understands.
-// Host rules (backslash separators, drive-letter roots) point at the wrong file in a virtual or wasm build,
-// so it delegates to tspath for one rule set on every platform.
-// The API mirrors the path/filepath subset the build uses;
-// slash paths stay in slash form, which os.Open and os.MkdirAll accept on Windows too.
 package filepath
 
 import (

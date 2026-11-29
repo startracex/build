@@ -1,9 +1,3 @@
-// Package define rewrites transpiled JavaScript for the define and drop build options.
-// A define key is replaced only where it is a free reference:
-// obj.__DEV__ and "__DEV__" are left alone, and a value must be a single JavaScript expression.
-// Removals replace a whole AST node,
-// becoming void 0 in an expression slot so the surrounding expression stays evaluable.
-// Each pass returns its edits as stages so a caller can keep a source map aligned.
 package define
 
 import (

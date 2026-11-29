@@ -1,7 +1,3 @@
-// Package css reads the URLs a stylesheet points at and minifies stylesheet text.
-// A stylesheet's url() and @import targets belong to the build, so they are resolved, hashed,
-// and rewritten the way module imports are; everything else in the file is left byte for byte,
-// the way the HTML entry rewrites only its URLs.
 package css
 
 import (

@@ -1,9 +1,3 @@
-// Package minify shrinks emitted JavaScript: it drops trivia, prunes dead and redundant syntax,
-// and renames local bindings. The pipeline follows terser and oxc-minify.
-// Every pass parses the current text so it works on real positions,
-// and the compress passes repeat to a fixed point because a fold can expose another.
-// The last pass prints from the token stream, which keeps string, regular-expression,
-// and template contents byte for byte and avoids the precedence bookkeeping a full re-printer would need.
 package minify
 
 import (

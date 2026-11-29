@@ -1,4 +1,3 @@
-// Command build bundles a JavaScript or TypeScript program.
 package main
 
 import (
