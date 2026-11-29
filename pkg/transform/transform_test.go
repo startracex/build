@@ -50,3 +50,38 @@ func TestTransformAcceptsNilOptions(t *testing.T) {
 		t.Fatalf("Transform with nil options: %v", err)
 	}
 }
+
+func TestDeclarationsSkipsJavaScriptEmit(t *testing.T) {
+	opts, err := compileropts.ParseCompilerOptions(`{"declaration":true,"sourceMap":true}`)
+	if err != nil {
+		t.Fatalf("ParseCompilerOptions: %v", err)
+	}
+	result, diagnostics, err := Declarations(context.Background(), "src/main.ts", "export const n: number = 1;", opts)
+	if err != nil {
+		t.Fatalf("Declarations: %v", err)
+	}
+	if len(diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %v", diagnostics)
+	}
+	if !strings.Contains(result.Declaration, "export declare const n: number;") {
+		t.Fatalf("expected a declaration, got %q", result.Declaration)
+	}
+	if result.Code != "" || result.Map != "" {
+		t.Fatalf("Declarations emitted JavaScript: %+v", result)
+	}
+}
+
+func TestDeclarationsReturnsDiagnosticsInsteadOfFailing(t *testing.T) {
+	opts, err := compileropts.ParseCompilerOptions(`{"declaration":true}`)
+	if err != nil {
+		t.Fatalf("ParseCompilerOptions: %v", err)
+	}
+	// A broken source still gets an answer: diagnostics come back for the caller to judge.
+	_, diagnostics, err := Declarations(context.Background(), "src/main.ts", "export const = 1;", opts)
+	if err != nil {
+		t.Fatalf("Declarations failed on a diagnostic: %v", err)
+	}
+	if len(diagnostics) == 0 {
+		t.Fatal("expected the syntax error to be reported as a diagnostic")
+	}
+}

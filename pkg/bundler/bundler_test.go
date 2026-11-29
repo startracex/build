@@ -1851,3 +1851,19 @@ func runNodeExt(t *testing.T, code, kind, script string) string {
 	}
 	return string(out)
 }
+
+// A canceled context stops the walk before it parses and emits the whole graph.
+func TestCanceledBuildStopsEarly(t *testing.T) {
+	dir := t.TempDir()
+	entry := writeModuleGraph(t, dir, 200)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := Generate(ctx, Options{
+		Mode:    ModeApp,
+		Entries: []string{entry},
+		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+}

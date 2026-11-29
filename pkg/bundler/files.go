@@ -5,13 +5,12 @@ import (
 	"strings"
 
 	"github.com/startracex/build/pkg/filepath"
-	"github.com/startracex/build/pkg/jsedit"
 	"github.com/startracex/build/pkg/modpath"
 	"github.com/startracex/build/pkg/output"
 	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/build/pkg/transform"
 	"github.com/startracex/build/pkg/wrap"
 	"github.com/startracex/tsgo/pkg/core"
-	"github.com/startracex/tsgo/pkg/transpile"
 )
 
 func normalizeMode(mode Mode) (Mode, error) {
@@ -44,21 +43,17 @@ func (b *bundler) declarationText(path, src string) (string, error) {
 	// A declaration file carries no implementation, so it never needs a helper.
 	opts.ImportHelpers = core.TSFalse
 	opts.NoEmitHelpers = core.TSFalse
-	out := transpile.TranspileDeclaration(b.ctx, src, transpile.Options{
-		FileName:          filepath.Base(path),
-		CompilerOptions:   opts,
-		ReportDiagnostics: true,
-	})
-	if out == nil {
-		return "", fmt.Errorf("%s: declaration emit canceled", path)
+	out, diags, err := transform.Declarations(b.ctx, path, src, opts)
+	if err != nil {
+		return "", err
 	}
-	text := jsedit.StripSourceMappingComment(out.OutputText)
+	text := out.Declaration
 	if strings.TrimSpace(text) == "" {
 		if modpath.IsJavaScriptSource(path) {
-			if err := errorFromSyntaxDiagnostics(path, src, out.Diagnostics); err != nil {
+			if err := errorFromSyntaxDiagnostics(path, src, diags); err != nil {
 				return "", err
 			}
-		} else if err := errorFromDiagnostics(path, src, out.Diagnostics); err != nil {
+		} else if err := errorFromDiagnostics(path, src, diags); err != nil {
 			return "", err
 		}
 		return "", nil

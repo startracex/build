@@ -693,6 +693,10 @@ func (b *bundler) loadVirtual(path, text string) error {
 
 // processModule parses, transpiles, transforms, and registers one module, then loads what it imports.
 func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlugin bool) error {
+	// A canceled build stops before the next module instead of parsing and emitting the whole graph.
+	if err := ctxErr(b.ctx); err != nil {
+		return err
+	}
 	parsePath := path
 	if loadedFromPlugin && modpath.Ext(path) == "" {
 		parsePath = path + ".js"

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 
@@ -201,7 +202,9 @@ func action(c *cli.Context) error {
 	if base.CompilerOptions == nil {
 		base.CompilerOptions = &core.CompilerOptions{}
 	}
-	ctx := context.Background()
+	// Ctrl+C cancels the build, so a long run stops instead of finishing every module.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 	if formatSet && len(explicitFormats) == 1 {
 		baseOutput.Format = bundler.Format(explicitFormats[0])
 	}
