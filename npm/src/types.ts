@@ -80,6 +80,7 @@ export interface Plugin {
 
 export interface BuildOptions {
   entries?: string[];
+  /** Defaults to app for an HTML entry or a single out-file entry, otherwise lib. */
   mode?: Mode;
   jsx?: string;
   rootDir?: string;
@@ -90,11 +91,12 @@ export interface BuildOptions {
   drop?: string[];
   alias?: Record<string, string>;
   cacheDir?: string;
+  minify?: boolean;
   outputs?: OutputOptions[];
   plugins?: Plugin[];
   /** Defaults to the Node file system adapter. */
   fs?: FSAdapter;
-  /** Defaults to process.cwd() with forward slashes. */
+  /** Defaults to process.cwd(). */
   cwd?: string;
 }
 

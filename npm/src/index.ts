@@ -30,11 +30,19 @@ function normalizeOptions(options: BuildOptions) {
         : undefined,
     };
   });
+  const isPage = (entry: string) => /\.html?$/i.test(entry);
+  const mode =
+    options.mode ??
+    (options.entries?.some(isPage) ||
+    (options.entries?.length === 1 && options.outputs?.some((out) => out.outFile))
+      ? "app"
+      : "lib");
   return {
     ...options,
+    mode,
     plugins,
     fs: options.fs ?? nodeFS,
-    cwd: options.cwd ?? process.cwd().replace(/\\/g, "/"),
+    cwd: options.cwd ?? process.cwd(),
   };
 }
 

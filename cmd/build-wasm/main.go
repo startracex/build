@@ -223,7 +223,6 @@ func optionsFromJS(value js.Value) (bundler.Options, error) {
 		CacheDir:    stringField(value, "cacheDir"),
 		CWD:         stringField(value, "cwd"),
 		Minify:      boolField(value, "minify"),
-		Concurrency: int(numberField(value, "concurrency")),
 	}
 
 	if jsx := stringField(value, "jsx"); jsx != "" {
