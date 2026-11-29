@@ -31,12 +31,12 @@ func scopeNames(src string, n *ast.Node) map[string]bool {
 		add(n.Name())
 	case ast.KindBlock, ast.KindModuleBlock, ast.KindCaseClause, ast.KindDefaultClause:
 		for _, stmt := range n.Statements() {
-			addStatementNames(src, stmt, add)
+			addStatementNames(stmt, add)
 		}
 	case ast.KindForStatement:
-		addDeclarationListNames(src, n.AsForStatement().Initializer, add)
+		addDeclarationListNames(n.AsForStatement().Initializer, add)
 	case ast.KindForInStatement, ast.KindForOfStatement:
-		addDeclarationListNames(src, n.AsForInOrOfStatement().Initializer, add)
+		addDeclarationListNames(n.AsForInOrOfStatement().Initializer, add)
 	case ast.KindCatchClause:
 		if decl := n.AsCatchClause().VariableDeclaration; decl != nil {
 			add(decl.Name())
@@ -48,15 +48,15 @@ func scopeNames(src string, n *ast.Node) map[string]bool {
 func statementScope(src string, statements []*ast.Node) map[string]bool {
 	names := map[string]bool{}
 	for _, stmt := range statements {
-		addStatementNames(src, stmt, func(name *ast.Node) { addBindingNames(src, name, names) })
+		addStatementNames(stmt, func(name *ast.Node) { addBindingNames(src, name, names) })
 	}
 	return names
 }
 
-func addStatementNames(src string, stmt *ast.Node, add func(*ast.Node)) {
+func addStatementNames(stmt *ast.Node, add func(*ast.Node)) {
 	switch stmt.Kind {
 	case ast.KindVariableStatement:
-		addDeclarationListNames(src, stmt.AsVariableStatement().DeclarationList, add)
+		addDeclarationListNames(stmt.AsVariableStatement().DeclarationList, add)
 	case ast.KindFunctionDeclaration, ast.KindClassDeclaration, ast.KindEnumDeclaration,
 		ast.KindModuleDeclaration, ast.KindTypeAliasDeclaration, ast.KindInterfaceDeclaration,
 		ast.KindImportEqualsDeclaration:
@@ -87,7 +87,7 @@ func addStatementNames(src string, stmt *ast.Node, add func(*ast.Node)) {
 	}
 }
 
-func addDeclarationListNames(src string, node *ast.Node, add func(*ast.Node)) {
+func addDeclarationListNames(node *ast.Node, add func(*ast.Node)) {
 	if node == nil || node.Kind != ast.KindVariableDeclarationList {
 		return
 	}
