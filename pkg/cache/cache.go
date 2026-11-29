@@ -12,10 +12,14 @@ import (
 
 // TranspileCache stores transpile results by content hash under dir, on fs when set or the OS file system otherwise.
 type TranspileCache struct {
-	fs  vfs.FS
-	mu  sync.Mutex
-	dir string
+	fs   vfs.FS
+	dir  string
+	lock [lockStripes]sync.Mutex
 }
+
+// lockStripes shards the lock by key, so concurrent reads of different modules never queue:
+// one lock for the whole cache would cap loading at a single core.
+const lockStripes = 64
 
 // Entry is one cached transpile result.
 type Entry struct {
@@ -33,13 +37,24 @@ func NewTranspileCache(fs vfs.FS, dir string) *TranspileCache {
 	return &TranspileCache{dir: dir, fs: fs}
 }
 
+// stripe picks the lock for one key; a byte per key is enough to keep neighbours apart.
+func (c *TranspileCache) stripe(key string) *sync.Mutex {
+	var h uint32 = 2166136261
+	for i := 0; i < len(key); i++ {
+		h ^= uint32(key[i])
+		h *= 16777619
+	}
+	return &c.lock[h%lockStripes]
+}
+
 // Get loads a cache entry, decoding while it reads on the OS file system; a nil cache always misses.
 func (c *TranspileCache) Get(key string) (Entry, bool) {
 	if c == nil {
 		return Entry{}, false
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	mu := c.stripe(key)
+	mu.Lock()
+	defer mu.Unlock()
 	path := filepath.Join(c.dir, key+".json")
 	if c.fs != nil {
 		rooted, ok := tspath.TryRootedFilePathFromAbsolute(path)
@@ -73,8 +88,10 @@ func (c *TranspileCache) Put(key string, ent Entry) {
 	if c == nil {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	// The stripe keeps two writes of one key from interleaving; distinct keys never wait for each other.
+	mu := c.stripe(key)
+	mu.Lock()
+	defer mu.Unlock()
 	path := filepath.Join(c.dir, key+".json")
 	if c.fs != nil {
 		// WriteFile creates the directory of the entry when the fs supports it.

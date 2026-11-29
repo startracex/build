@@ -1110,6 +1110,71 @@ func TestTranspileCache(t *testing.T) {
 	}
 }
 
+// A cache entry holds the text from before Transform and define/drop run,
+// so a changed transform must reach the output instead of a stale entry,
+// and neither change may cost a cache entry it never wrote.
+func TestTranspileCacheIgnoresLaterStages(t *testing.T) {
+	dir := t.TempDir()
+	cacheDir := filepath.Join(dir, "cache")
+	writeFile(t, filepath.Join(dir, "index.ts"), `export const tag = "MARK";
+export const flag = __FLAG__;
+`)
+	build := func(marker, flag string) string {
+		t.Helper()
+		result, err := Generate(context.Background(), Options{
+			Mode:     ModeApp,
+			Entries:  []string{filepath.Join(dir, "index.ts")},
+			Outputs:  []OutputOptions{{OutFile: filepath.Join(dir, "out.mjs")}},
+			CacheDir: cacheDir,
+			Define:   map[string]string{"__FLAG__": `"` + flag + `"`},
+			Plugins: []plugin.Plugin{{
+				// The name is the same in both builds on purpose: a name cannot fingerprint behavior.
+				Name: "rewrite",
+				Transform: func(_ context.Context, code, _ string) (string, *sourcemap.Map, error) {
+					return strings.ReplaceAll(code, `"MARK"`, `"`+marker+`"`), nil, nil
+				},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var js string
+		for _, f := range result.Files {
+			switch filepath.Ext(f.Path) {
+			case ".mjs", ".js":
+				js += f.Data
+			}
+		}
+		return js
+	}
+	cacheEntries := func() int {
+		t.Helper()
+		entries, err := os.ReadDir(cacheDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+
+	first := build("one", "alpha")
+	if !strings.Contains(first, `"one"`) || !strings.Contains(first, `"alpha"`) {
+		t.Fatalf("first build did not reach the transform and define stages:\n%s", first)
+	}
+	if n := cacheEntries(); n != 1 {
+		t.Fatalf("cache entries after the first build = %d, want 1", n)
+	}
+	second := build("two", "beta")
+	if !strings.Contains(second, `"two"`) || !strings.Contains(second, `"beta"`) {
+		t.Fatalf("a cache entry from before the transform was reused:\n%s", second)
+	}
+	if strings.Contains(second, `"one"`) || strings.Contains(second, `"alpha"`) {
+		t.Fatalf("second build kept output from the first build:\n%s", second)
+	}
+	if n := cacheEntries(); n != 1 {
+		t.Fatalf("cache entries = %d after changing only the transform and define, want the same entry", n)
+	}
+}
+
 func runBundle(t *testing.T, code string) bundleResult {
 	t.Helper()
 	raw := runNode(t, code, `

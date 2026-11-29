@@ -2,11 +2,7 @@ package bundler
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"sort"
@@ -61,43 +57,6 @@ func newTranspileCache(fs vfs.FS, cwd, dir string) *cache.TranspileCache {
 		return nil
 	}
 	return cache.NewTranspileCache(fs, abs)
-}
-
-// transformKeyFor fingerprints transform plugins plus define/drop; other plugins cannot rewrite text.
-func transformKeyFor(opts Options) string {
-	names := make([]string, 0, len(opts.Plugins))
-	for _, p := range opts.Plugins {
-		if p.Transform != nil {
-			names = append(names, p.Name)
-		}
-	}
-	return transformCacheKey(names, opts.Define, opts.Drop)
-}
-
-func transformCacheKey(pluginNames []string, define map[string]string, drop []string) string {
-	h := sha256.New()
-	if err := transformCacheKeyWrite(h, pluginNames, define, drop); err != nil {
-		// Fallback hashing keeps the key distinct even if the impossible encoding error occurs.
-		h = sha256.New()
-		_, _ = fmt.Fprintf(h, "%#v|%#v|%#v", pluginNames, define, drop)
-	}
-	sum := h.Sum(nil)
-	return hex.EncodeToString(sum[:16])
-}
-
-func transformCacheKeyWrite(w io.Writer, pluginNames []string, define map[string]string, drop []string) error {
-	names := append([]string(nil), pluginNames...)
-	sort.Strings(names)
-	drops := make([]string, 0, len(drop))
-	for _, d := range drop {
-		drops = append(drops, strings.ToLower(strings.TrimSpace(d)))
-	}
-	sort.Strings(drops)
-	return json.MarshalWrite(w, struct {
-		Plugins []string          `json:"plugins"`
-		Define  map[string]string `json:"define"`
-		Drop    []string          `json:"drop"`
-	}{names, define, drops}, json.Deterministic(true))
 }
 
 func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bundler, []string, error) {
@@ -179,10 +138,6 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 	b.walk = newWorkGroup(ctx, workers)
 	if b.walk != nil {
 		b.walk.Context = ctx
-	}
-	if b.cache != nil {
-		// Transform settings are fixed per build, so fingerprint them once.
-		b.transformKey = transformKeyFor(opts)
 	}
 	res, err := resolve.New(resolve.Config{
 		Alias:           opts.Alias,

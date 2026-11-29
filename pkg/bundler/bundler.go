@@ -24,13 +24,11 @@ import (
 	"github.com/startracex/build/pkg/plugin"
 	"github.com/startracex/build/pkg/resolve"
 	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/build/pkg/transform"
 	"github.com/startracex/tsgo/pkg/ast"
 	"github.com/startracex/tsgo/pkg/binder"
 	"github.com/startracex/tsgo/pkg/core"
-	"github.com/startracex/tsgo/pkg/diagnostics"
-	"github.com/startracex/tsgo/pkg/locale"
 	"github.com/startracex/tsgo/pkg/parser"
-	"github.com/startracex/tsgo/pkg/transpile"
 	"github.com/startracex/tsgo/pkg/tspath"
 	"github.com/startracex/tsgo/pkg/vfs"
 	"github.com/startracex/wangpkg/pkg/concurrent"
@@ -412,8 +410,6 @@ type bundler struct {
 	// loadFormat is the module format the graph is parsed for; each output links to its own format.
 	loadFormat Format
 	cache      *cache.TranspileCache
-	// transformKey fingerprints plugin transform settings once per build.
-	transformKey string
 	// pages holds the parsed HTML entries, rendered once every module has an output path.
 	pages []*htmlPage
 	res   *resolve.Resolver
@@ -760,7 +756,9 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 	var jsMap *sourcemap.Map
 	cached := false
 	if b.cache != nil {
-		cacheKey = genCacheKey(path, src, emitOpts.Key(), b.transformKey)
+		// The entry is the transpile result alone: plugins, define and drop rewrite the text after this point,
+		// so they are not part of the key, and their input already reaches it as src or path.
+		cacheKey = genCacheKey(path, src, emitOpts.Key())
 		if ent, ok := b.cache.Get(cacheKey); ok {
 			js = ent.JS
 			jsMap, err = sourcemap.ParseMap(ent.Map)
@@ -771,23 +769,12 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 		}
 	}
 	if !cached {
-		out := transpile.TranspileModule(b.ctx, src, transpile.Options{
-			FileName:          filepath.Base(path),
-			CompilerOptions:   emitOpts.CompilerOptions(),
-			ReportDiagnostics: true,
-		})
-		if out == nil {
-			return fmt.Errorf("%s: transpile canceled", path)
-		}
-		if modpath.IsJavaScriptSource(path) {
-			if err := errorFromSyntaxDiagnostics(path, src, out.Diagnostics); err != nil {
-				return err
-			}
-		} else if err := errorFromDiagnostics(path, src, out.Diagnostics); err != nil {
+		emitted, err := transform.Emit(b.ctx, path, src, emitOpts.CompilerOptions())
+		if err != nil {
 			return err
 		}
-		js = jsedit.StripSourceMappingComment(jsedit.StripShebang(out.OutputText))
-		jsMap, err = sourcemap.ParseMap(out.SourceMapText)
+		js = emitted.Code
+		jsMap, err = sourcemap.ParseMap(emitted.Map)
 		if err != nil {
 			return fmt.Errorf("parse source map for %s: %w", path, err)
 		}
@@ -1119,12 +1106,12 @@ func jsxEmit(mode JSX) (core.JsxEmit, error) {
 }
 
 func errorFromDiagnostics(path, src string, diags []*ast.Diagnostic) error {
-	return errorFromDiagnosticsFiltered(path, src, diags, nil)
+	return compileropts.ErrorFromDiagnostics(path, src, diags)
 }
 
 // errorFromSyntaxDiagnostics ignores semantic diagnostics because JavaScript is transformed, not type checked.
 func errorFromSyntaxDiagnostics(path, src string, diags []*ast.Diagnostic) error {
-	return errorFromDiagnosticsFiltered(path, src, diags, func(d *ast.Diagnostic) bool {
+	return compileropts.ErrorFromDiagnosticsWhere(path, src, diags, func(d *ast.Diagnostic) bool {
 		return d.Code() < 2000
 	})
 }
@@ -1137,29 +1124,6 @@ func (b *bundler) transpileOptionsFor(moduleKind core.ModuleKind, sourceMap core
 
 func (b *bundler) transpileCompilerOptions(moduleKind core.ModuleKind, sourceMap core.Tristate) *core.CompilerOptions {
 	return b.transpileOptionsFor(moduleKind, sourceMap).CompilerOptions()
-}
-
-func errorFromDiagnosticsFiltered(path, src string, diags []*ast.Diagnostic, keep func(*ast.Diagnostic) bool) error {
-	var b strings.Builder
-	n := 0
-	for _, d := range diags {
-		if d == nil || d.Category() != diagnostics.CategoryError {
-			continue
-		}
-		if keep != nil && !keep(d) {
-			continue
-		}
-		if n > 0 {
-			b.WriteByte('\n')
-		}
-		line, col := lineCol(src, d.Pos())
-		fmt.Fprintf(&b, "%s:%d:%d: TS%d: %s", path, line, col, d.Code(), d.Localize(locale.Default))
-		n++
-	}
-	if n == 0 {
-		return nil
-	}
-	return fmt.Errorf("%s", b.String())
 }
 
 func lineCol(src string, pos int) (int, int) {

@@ -31,8 +31,7 @@ type Plugin struct {
 	Resolve func(ctx context.Context, source, importer string) (id string, external bool, ok bool, err error)
 	// Transform rewrites loaded code and may return a map from the new text to the old.
 	Transform func(ctx context.Context, code, id string) (codeOut string, mapOut *sourcemap.Map, err error)
-	// Name identifies the plugin in the transform cache key,
-	// so a changed transform invalidates the entries its earlier version wrote.
+	// Name labels the plugin for the host that registered it.
 	Name string
 }
 

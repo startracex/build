@@ -57,10 +57,18 @@ func ParseCompilerOptions(text string) (*core.CompilerOptions, error) {
 }
 
 func ErrorFromDiagnostics(path, src string, diags []*ast.Diagnostic) error {
+	return ErrorFromDiagnosticsWhere(path, src, diags, nil)
+}
+
+// ErrorFromDiagnosticsWhere also applies keep, so a caller can ignore diagnostics it does not act on.
+func ErrorFromDiagnosticsWhere(path, src string, diags []*ast.Diagnostic, keep func(*ast.Diagnostic) bool) error {
 	var b strings.Builder
 	n := 0
 	for _, d := range diags {
 		if d == nil || d.Category() != diagnostics.CategoryError {
+			continue
+		}
+		if keep != nil && !keep(d) {
 			continue
 		}
 		if n > 0 {
