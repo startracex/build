@@ -218,7 +218,7 @@ func TestMinifyKeepsFormatPerOutput(t *testing.T) {
 	}
 }
 
-func TestMinifyFormatSurvivesGenerateBundleRename(t *testing.T) {
+func TestMinifyFormatSurvivesGenerateRename(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 42;`)
 	result, err := Generate(context.Background(), Options{
@@ -231,7 +231,7 @@ func TestMinifyFormatSurvivesGenerateBundleRename(t *testing.T) {
 			Name:    "MyBundle",
 		}},
 		Plugins: []plugin.Plugin{{
-			GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
+			Generate: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 				for key, f := range files {
 					if strings.HasSuffix(key, "out.js") {
 						f.FileName = filepath.Join(dir, "renamed.js")
@@ -255,7 +255,7 @@ func TestMinifyFormatSurvivesGenerateBundleRename(t *testing.T) {
 	}
 }
 
-func TestGenerateBundleSeesMinifiedJS(t *testing.T) {
+func TestGenerateSeesMinifiedJS(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), minifyEntry)
 	var seen string
@@ -265,7 +265,7 @@ func TestGenerateBundleSeesMinifiedJS(t *testing.T) {
 		Entries: []string{filepath.Join(dir, "index.ts")},
 		Outputs: []OutputOptions{{OutFile: filepath.Join(dir, "out.mjs")}},
 		Plugins: []plugin.Plugin{{
-			GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
+			Generate: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 				for key, file := range files {
 					if strings.HasSuffix(key, "out.mjs") {
 						seen = file.Data

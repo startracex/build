@@ -44,7 +44,7 @@ func TestBuildToWritesFiles(t *testing.T) {
 			Declaration: new(true),
 		}},
 		Plugins: []plugin.Plugin{{
-			GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
+			Generate: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 				files[filepath.Join(dir, "dist", "extra.txt")] = plugin.File{Data: "extra\n"}
 				return files, nil
 			},
@@ -378,7 +378,7 @@ export const sum = fromFile + virtualVal;
 		Transform: func(_ context.Context, code, _ string) (string, *sourcemap.Map, error) {
 			return code + "\n" + markerTransform + "\n", nil, nil
 		},
-		GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
+		Generate: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 			for key, file := range files {
 				if strings.HasSuffix(key, ".js") {
 					file.Data += "\n" + markerBundle + "\n"

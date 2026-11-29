@@ -192,8 +192,8 @@ func TestHTMLEntryLeavesNonJavaScriptScripts(t *testing.T) {
 	}
 }
 
-// TestHTMLEntryReachesGenerateBundle checks that a page is part of the file set a plugin sees.
-func TestHTMLEntryReachesGenerateBundle(t *testing.T) {
+// TestHTMLEntryReachesGenerate checks that a page is part of the file set a plugin sees.
+func TestHTMLEntryReachesGenerate(t *testing.T) {
 	dir := htmlProject(t, map[string]string{
 		"index.html": `<!doctype html><html><body><script type="module" src="./main.ts"></script></body></html>`,
 		"main.ts":    "export const value = 1;\n",
@@ -204,7 +204,7 @@ func TestHTMLEntryReachesGenerateBundle(t *testing.T) {
 		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
 		Plugins: []plugin.Plugin{{
 			Name: "inject",
-			GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
+			Generate: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 				for key, file := range files {
 					if strings.HasSuffix(key, ".html") {
 						file.Data = strings.Replace(file.Data, "</body>", "<p>injected</p></body>", 1)
@@ -287,14 +287,14 @@ func TestHTMLImportIsAsset(t *testing.T) {
 	}
 }
 
-func TestGenerateBundleFileNameFollowsSources(t *testing.T) {
+func TestGenerateFileNameFollowsSources(t *testing.T) {
 	result := &Result{
 		Files:    []Output{{Path: "dist/main.js", Data: "code"}},
 		Sources:  map[string]string{"/src/main.ts": "dist/main.js"},
 		Manifest: map[string]string{"/src/main.ts": "dist/main.js"},
 	}
-	err := applyGenerateBundle([]plugin.Plugin{{
-		GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
+	err := applyGenerate([]plugin.Plugin{{
+		Generate: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 			files["dist/main.js"] = plugin.File{Data: "rewritten code", FileName: "dist/main.abc.js"}
 			return files, nil
 		},

@@ -6,7 +6,7 @@ import (
 	"github.com/startracex/build/pkg/sourcemap"
 )
 
-// File is one emitted output file passed to GenerateBundle hooks. The map key
+// File is one emitted output file passed to Generate hooks. The map key
 // is the stable identity of the file and stays the original output name.
 type File struct {
 	// FileName is the final output path. Empty means the map key; set it to
@@ -17,13 +17,13 @@ type File struct {
 
 // Plugin groups optional build hooks. Nil function fields are skipped.
 // A build loads modules on several workers, so Resolve, Load, and Transform are called concurrently
-// and must be safe for concurrent use; GenerateBundle runs once, after every file is emitted.
+// and must be safe for concurrent use; Generate runs once, after every file is emitted.
 type Plugin struct {
-	GenerateBundle func(ctx context.Context, files map[string]File) (map[string]File, error)
-	Load           func(ctx context.Context, id string) (code string, ok bool, err error)
-	Resolve        func(ctx context.Context, source, importer string) (id string, external bool, ok bool, err error)
-	Transform      func(ctx context.Context, code, id string) (codeOut string, mapOut *sourcemap.Map, err error)
-	Name           string
+	Generate  func(ctx context.Context, files map[string]File) (map[string]File, error)
+	Load      func(ctx context.Context, id string) (code string, ok bool, err error)
+	Resolve   func(ctx context.Context, source, importer string) (id string, external bool, ok bool, err error)
+	Transform func(ctx context.Context, code, id string) (codeOut string, mapOut *sourcemap.Map, err error)
+	Name      string
 }
 
 // RunResolve calls Resolve on each plugin; the first ok result wins.
@@ -74,14 +74,14 @@ func RunTransform(plugins []Plugin, ctx context.Context, code, sourceText, id st
 	return code, currentMap, nil
 }
 
-// RunGenerateBundle runs GenerateBundle on every plugin that defines it, in order.
-func RunGenerateBundle(plugins []Plugin, ctx context.Context, files map[string]File) (map[string]File, error) {
+// RunGenerate runs Generate on every plugin that defines it, in order.
+func RunGenerate(plugins []Plugin, ctx context.Context, files map[string]File) (map[string]File, error) {
 	var err error
 	for _, p := range plugins {
-		if p.GenerateBundle == nil {
+		if p.Generate == nil {
 			continue
 		}
-		files, err = p.GenerateBundle(ctx, files)
+		files, err = p.Generate(ctx, files)
 		if err != nil {
 			return nil, err
 		}

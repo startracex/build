@@ -311,8 +311,8 @@ func pluginsFromJS(value js.Value) ([]plugin.Plugin, error) {
 				return stringField(v, "code"), m, nil
 			}
 		}
-		if fn, ok := hookFn(item, "generateBundle"); ok {
-			p.GenerateBundle = func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
+		if fn, ok := hookFn(item, "generate"); ok {
+			p.Generate = func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 				items := make(map[string]any, len(files))
 				for key, file := range files {
 					items[key] = map[string]any{

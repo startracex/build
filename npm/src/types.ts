@@ -62,7 +62,7 @@ export interface Plugin {
 	resolve?(source: string, importer: string): { id?: string; external?: boolean; ok?: boolean } | null | undefined;
 	load?(id: string): { code: string } | null | undefined;
 	transform?(code: string, id: string): { code?: string; map?: SourceMap | string } | null | undefined;
-	generateBundle?(files: Record<string, File>): Record<string, File>;
+	generate?(files: Record<string, File>): Record<string, File>;
 }
 
 export interface BuildOptions {

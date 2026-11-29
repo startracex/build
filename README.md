@@ -86,7 +86,7 @@ An `.html` file can be an entry, from the CLI or from `Options.Entries`. The pag
 
 A file that both a module imports and a page references is emitted once, under one name.
 
-Pages and the files they reference are deduplicated: two pages sharing a script or a stylesheet emit it once. The page itself joins `Result.Files` before `GenerateBundle` runs, so a plugin can rewrite it and `--manifest` lists it.
+Pages and the files they reference are deduplicated: two pages sharing a script or a stylesheet emit it once. The page itself joins `Result.Files` before `Generate` runs, so a plugin can rewrite it and `--manifest` lists it.
 
 ```bash
 build --out-dir dist index.html
@@ -266,17 +266,17 @@ Modules load on a bounded set of workers: a module hands its dependencies to the
 
 `--concurrency N` sets the worker count. `0` (the default) uses one per CPU, and `1` turns parallelism off: every stage then runs inline in a fixed order, which is what you want when a plugin misbehaves or a build has to be stepped through.
 
-Each module is loaded once no matter how many modules import it, and a cycle ends at the module a worker already owns. `Resolve`, `Load`, and `Transform` hooks are called from several goroutines and must be safe for concurrent use; `GenerateBundle` still runs once, after the last file is emitted.
+Each module is loaded once no matter how many modules import it, and a cycle ends at the module a worker already owns. `Resolve`, `Load`, and `Transform` hooks are called from several goroutines and must be safe for concurrent use; `Generate` still runs once, after the last file is emitted.
 
 The output does not depend on the worker count: parallelism changes the schedule, not the bytes.
 
 ### Plugins
 
-`Options.Plugins` (`pkg/plugin`): `Resolve`, `Load`, `Transform`, `GenerateBundle`.
+`Options.Plugins` (`pkg/plugin`): `Resolve`, `Load`, `Transform`, `Generate`.
 
-Order: **transpile → Transform → define/drop (with branch fold) → link/wrap → source maps → pages → Minify → GenerateBundle**.
+Order: **transpile → Transform → define/drop (with branch fold) → link/wrap → source maps → pages → Minify → Generate**.
 
-`GenerateBundle` sees every emitted file, HTML pages included, after JS and CSS have been minified, so a hook can rewrite a page in the same pass as the scripts it loads. It receives and returns a map keyed by output path; the key is the stable identity of a file. Set `File.FileName` to rename or hash a file, and `Result.Sources` and `Result.Manifest` follow the new name even when the hook also rewrote the file's text. A file added by a hook uses its map key as the name unless it sets `FileName`.
+`Generate` sees every emitted file, HTML pages included, after JS and CSS have been minified, so a hook can rewrite a page in the same pass as the scripts it loads. It receives and returns a map keyed by output path; the key is the stable identity of a file. Set `File.FileName` to rename or hash a file, and `Result.Sources` and `Result.Manifest` follow the new name even when the hook also rewrote the file's text. A file added by a hook uses its map key as the name unless it sets `FileName`.
 
 ### Define and drop
 
@@ -320,7 +320,7 @@ result, err := bundler.Build(ctx, bundler.Options{
 
 `Options.Mode` is required: `bundler.ModeApp` writes one bundle per entry, `bundler.ModeLib` writes one file per module and leaves bare package imports external.
 
-`BuildTo` is the write-oriented counterpart: it passes every file to a callback instead of returning all contents in `Result.Files`, so a host can write and release each file. `GenerateBundle` still receives the complete set.
+`BuildTo` is the write-oriented counterpart: it passes every file to a callback instead of returning all contents in `Result.Files`, so a host can write and release each file. `Generate` still receives the complete set.
 
 ```go
 _, err := bundler.BuildTo(ctx, opts, func(file bundler.Output) error {

@@ -119,7 +119,7 @@ type Options struct {
 	External []string
 	// Outputs lists Rollup-style emit targets sharing one loaded module graph.
 	Outputs []OutputOptions
-	// Plugins run Resolve/Load/Transform/GenerateBundle hooks; resolve/load take the first ok, others chain.
+	// Plugins run Resolve/Load/Transform/Generate hooks; resolve/load take the first ok, others chain.
 	Plugins []plugin.Plugin
 	// Bundle keeps bare package imports inside library-mode output.
 	Bundle bool
@@ -178,7 +178,7 @@ func Generate(ctx context.Context, opts Options) (*Result, error) {
 }
 
 // Build builds and passes every emitted file to write instead of returning its contents.
-// GenerateBundle still sees the complete file set; Result.Files is empty afterwards.
+// Generate still sees the complete file set; Result.Files is empty afterwards.
 func Build(ctx context.Context, opts Options, write OutputWriter) (*Result, error) {
 	if write == nil {
 		return nil, errors.New("bundler: nil output writer")
@@ -265,7 +265,7 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 		return nil, err
 	}
 	hookCtx := ctx
-	if err := applyGenerateBundle(opts.Plugins, hookCtx, merged); err != nil {
+	if err := applyGenerate(opts.Plugins, hookCtx, merged); err != nil {
 		return nil, err
 	}
 	return merged.finishResult(write)
@@ -1170,10 +1170,10 @@ func combineResolveHook(ctx context.Context, plugins []plugin.Plugin, user func(
 	}
 }
 
-// applyGenerateBundle runs the hooks and installs their file set. The map key is
+// applyGenerate runs the hooks and installs their file set. The map key is
 // the stable identity of a file; a hook renames it through FileName, and Sources
 // and Manifest follow that rename by key.
-func applyGenerateBundle(plugins []plugin.Plugin, ctx context.Context, result *Result) error {
+func applyGenerate(plugins []plugin.Plugin, ctx context.Context, result *Result) error {
 	if len(plugins) == 0 {
 		return nil
 	}
@@ -1181,7 +1181,7 @@ func applyGenerateBundle(plugins []plugin.Plugin, ctx context.Context, result *R
 	for _, f := range result.Files {
 		files[f.Path] = plugin.File{FileName: f.Path, Data: f.Data}
 	}
-	out, err := plugin.RunGenerateBundle(plugins, ctx, files)
+	out, err := plugin.RunGenerate(plugins, ctx, files)
 	if err != nil {
 		return err
 	}

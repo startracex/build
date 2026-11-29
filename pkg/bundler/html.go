@@ -342,7 +342,7 @@ func externalReference(ref string) bool {
 }
 
 // emitPages renders every page into the file set, once the modules its tags load have an output path.
-// Pages join result.Files here so GenerateBundle sees them and the manifest lists them.
+// Pages join result.Files here so Generate sees them and the manifest lists them.
 func (b *emitter) emitPages(result *Result) error {
 	if len(b.pages) == 0 {
 		return nil
