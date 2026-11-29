@@ -44,7 +44,7 @@ func TestBuildToWritesFiles(t *testing.T) {
 			Declaration: new(true),
 		}},
 		Plugins: []plugin.Plugin{{
-			GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+			GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 				files[filepath.Join(dir, "dist", "extra.txt")] = plugin.File{Data: "extra\n"}
 				return files, nil
 			},
@@ -360,7 +360,7 @@ export const sum = fromFile + virtualVal;
 	}
 
 	plugs := []plugin.Plugin{{
-		Resolve: func(_ plugin.HookCtx, source, _ string) (string, bool, bool, error) {
+		Resolve: func(_ context.Context, source, _ string) (string, bool, bool, error) {
 			switch source {
 			case "bare:pkg":
 				return real, false, true, nil
@@ -369,16 +369,16 @@ export const sum = fromFile + virtualVal;
 			}
 			return "", false, false, nil
 		},
-		Load: func(_ plugin.HookCtx, id string) (string, bool, error) {
+		Load: func(_ context.Context, id string) (string, bool, error) {
 			if filepath.ToSlash(id) == modpath.ModuleID(virtualID) {
 				return "export const virtualVal = 7;\n", true, nil
 			}
 			return "", false, nil
 		},
-		Transform: func(_ plugin.HookCtx, code, _ string) (string, *sourcemap.Map, error) {
+		Transform: func(_ context.Context, code, _ string) (string, *sourcemap.Map, error) {
 			return code + "\n" + markerTransform + "\n", nil, nil
 		},
-		GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+		GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 			for key, file := range files {
 				if strings.HasSuffix(key, ".js") {
 					file.Data += "\n" + markerBundle + "\n"

@@ -6,11 +6,6 @@ import (
 	"github.com/startracex/build/pkg/sourcemap"
 )
 
-// HookCtx carries context into plugin hooks.
-type HookCtx struct {
-	Context context.Context
-}
-
 // File is one emitted output file passed to GenerateBundle hooks. The map key
 // is the stable identity of the file and stays the original output name.
 type File struct {
@@ -24,15 +19,15 @@ type File struct {
 // A build loads modules on several workers, so Resolve, Load, and Transform are called concurrently
 // and must be safe for concurrent use; GenerateBundle runs once, after every file is emitted.
 type Plugin struct {
-	GenerateBundle func(ctx HookCtx, files map[string]File) (map[string]File, error)
-	Load           func(ctx HookCtx, id string) (code string, ok bool, err error)
-	Resolve        func(ctx HookCtx, source, importer string) (id string, external bool, ok bool, err error)
-	Transform      func(ctx HookCtx, code, id string) (codeOut string, mapOut *sourcemap.Map, err error)
+	GenerateBundle func(ctx context.Context, files map[string]File) (map[string]File, error)
+	Load           func(ctx context.Context, id string) (code string, ok bool, err error)
+	Resolve        func(ctx context.Context, source, importer string) (id string, external bool, ok bool, err error)
+	Transform      func(ctx context.Context, code, id string) (codeOut string, mapOut *sourcemap.Map, err error)
 	Name           string
 }
 
 // RunResolve calls Resolve on each plugin; the first ok result wins.
-func RunResolve(plugins []Plugin, ctx HookCtx, source, importer string) (id string, external bool, ok bool, err error) {
+func RunResolve(plugins []Plugin, ctx context.Context, source, importer string) (id string, external bool, ok bool, err error) {
 	for _, p := range plugins {
 		if p.Resolve == nil {
 			continue
@@ -46,7 +41,7 @@ func RunResolve(plugins []Plugin, ctx HookCtx, source, importer string) (id stri
 }
 
 // RunLoad calls Load on each plugin; the first ok result wins.
-func RunLoad(plugins []Plugin, ctx HookCtx, id string) (code string, ok bool, err error) {
+func RunLoad(plugins []Plugin, ctx context.Context, id string) (code string, ok bool, err error) {
 	for _, p := range plugins {
 		if p.Load == nil {
 			continue
@@ -61,7 +56,7 @@ func RunLoad(plugins []Plugin, ctx HookCtx, id string) (code string, ok bool, er
 
 // RunTransform runs Transform in order, chaining each returned map onto the previous one and onto prev, the map that already describes code.
 // The result maps the final text back to the original source, so the caller can use it as is rather than composing again.
-func RunTransform(plugins []Plugin, ctx HookCtx, code, sourceText, id string, prev *sourcemap.Map) (string, *sourcemap.Map, error) {
+func RunTransform(plugins []Plugin, ctx context.Context, code, sourceText, id string, prev *sourcemap.Map) (string, *sourcemap.Map, error) {
 	currentMap := prev
 	for _, p := range plugins {
 		if p.Transform == nil {
@@ -80,7 +75,7 @@ func RunTransform(plugins []Plugin, ctx HookCtx, code, sourceText, id string, pr
 }
 
 // RunGenerateBundle runs GenerateBundle on every plugin that defines it, in order.
-func RunGenerateBundle(plugins []Plugin, ctx HookCtx, files map[string]File) (map[string]File, error) {
+func RunGenerateBundle(plugins []Plugin, ctx context.Context, files map[string]File) (map[string]File, error) {
 	var err error
 	for _, p := range plugins {
 		if p.GenerateBundle == nil {

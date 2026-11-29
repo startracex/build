@@ -75,7 +75,7 @@ func TestConcurrencyLoadsEachModuleOnce(t *testing.T) {
 	var count atomic.Int64
 	loader := plugin.Plugin{
 		Name: "count-loads",
-		Load: func(_ plugin.HookCtx, id string) (string, bool, error) {
+		Load: func(_ context.Context, id string) (string, bool, error) {
 			count.Add(1)
 			if _, seen := loads.LoadOrStore(id, true); seen {
 				t.Errorf("module loaded twice: %s", id)
@@ -113,7 +113,7 @@ func TestConcurrencyOverlapsLoads(t *testing.T) {
 		var peak atomic.Int64
 		loader := plugin.Plugin{
 			Name: "overlap",
-			Load: func(_ plugin.HookCtx, _ string) (string, bool, error) {
+			Load: func(_ context.Context, _ string) (string, bool, error) {
 				n := inFlight.Add(1)
 				defer inFlight.Add(-1)
 				for {

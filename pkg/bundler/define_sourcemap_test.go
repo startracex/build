@@ -244,7 +244,7 @@ func TestTransformPluginMapsChain(t *testing.T) {
 		for i := range count {
 			idx := i
 			plugins = append(plugins, plugin.Plugin{
-				Transform: func(_ plugin.HookCtx, code, _ string) (string, *sourcemap.Map, error) {
+				Transform: func(_ context.Context, code, _ string) (string, *sourcemap.Map, error) {
 					m, err := sourcemap.ParseMap(maps[idx])
 					if err != nil {
 						return "", nil, err
@@ -253,7 +253,7 @@ func TestTransformPluginMapsChain(t *testing.T) {
 				},
 			})
 		}
-		code, m, err := plugin.RunTransform(plugins, plugin.HookCtx{}, source, source, "id", nil)
+		code, m, err := plugin.RunTransform(plugins, context.Background(), source, source, "id", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -275,7 +275,7 @@ func TestTransformPluginMapsComposeOntoExistingMap(t *testing.T) {
 		t.Fatal(err)
 	}
 	plugins := []plugin.Plugin{{
-		Transform: func(_ plugin.HookCtx, code, _ string) (string, *sourcemap.Map, error) {
+		Transform: func(_ context.Context, code, _ string) (string, *sourcemap.Map, error) {
 			m, err := sourcemap.ParseMap(`{"version":3,"sources":["input.js"],"names":[],"mappings":";AAAA"}`)
 			if err != nil {
 				return "", nil, err
@@ -283,7 +283,7 @@ func TestTransformPluginMapsComposeOntoExistingMap(t *testing.T) {
 			return "// p\n" + code, m, nil
 		},
 	}}
-	code, m, err := plugin.RunTransform(plugins, plugin.HookCtx{}, source, source, "id", prev)
+	code, m, err := plugin.RunTransform(plugins, context.Background(), source, source, "id", prev)
 	if err != nil {
 		t.Fatal(err)
 	}

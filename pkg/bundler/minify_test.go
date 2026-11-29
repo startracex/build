@@ -231,7 +231,7 @@ func TestMinifyFormatSurvivesGenerateBundleRename(t *testing.T) {
 			Name:    "MyBundle",
 		}},
 		Plugins: []plugin.Plugin{{
-			GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+			GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 				for key, f := range files {
 					if strings.HasSuffix(key, "out.js") {
 						f.FileName = filepath.Join(dir, "renamed.js")
@@ -265,7 +265,7 @@ func TestGenerateBundleSeesMinifiedJS(t *testing.T) {
 		Entries: []string{filepath.Join(dir, "index.ts")},
 		Outputs: []OutputOptions{{OutFile: filepath.Join(dir, "out.mjs")}},
 		Plugins: []plugin.Plugin{{
-			GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+			GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 				for key, file := range files {
 					if strings.HasSuffix(key, "out.mjs") {
 						seen = file.Data

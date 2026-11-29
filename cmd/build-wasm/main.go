@@ -278,7 +278,7 @@ func pluginsFromJS(value js.Value) ([]plugin.Plugin, error) {
 		item := value.Index(i)
 		p := plugin.Plugin{Name: stringField(item, "name")}
 		if fn, ok := hookFn(item, "resolve"); ok {
-			p.Resolve = func(_ plugin.HookCtx, source, importer string) (string, bool, bool, error) {
+			p.Resolve = func(_ context.Context, source, importer string) (string, bool, bool, error) {
 				v, err := callJS(fn, js.ValueOf(source), js.ValueOf(importer))
 				if err != nil || v.IsUndefined() || v.IsNull() {
 					return "", false, false, err
@@ -287,7 +287,7 @@ func pluginsFromJS(value js.Value) ([]plugin.Plugin, error) {
 			}
 		}
 		if fn, ok := hookFn(item, "load"); ok {
-			p.Load = func(_ plugin.HookCtx, id string) (string, bool, error) {
+			p.Load = func(_ context.Context, id string) (string, bool, error) {
 				v, err := callJS(fn, js.ValueOf(id))
 				if err != nil || v.IsUndefined() || v.IsNull() {
 					return "", false, err
@@ -296,7 +296,7 @@ func pluginsFromJS(value js.Value) ([]plugin.Plugin, error) {
 			}
 		}
 		if fn, ok := hookFn(item, "transform"); ok {
-			p.Transform = func(_ plugin.HookCtx, code, id string) (string, *sourcemap.Map, error) {
+			p.Transform = func(_ context.Context, code, id string) (string, *sourcemap.Map, error) {
 				v, err := callJS(fn, js.ValueOf(code), js.ValueOf(id))
 				if err != nil {
 					return "", nil, err
@@ -312,7 +312,7 @@ func pluginsFromJS(value js.Value) ([]plugin.Plugin, error) {
 			}
 		}
 		if fn, ok := hookFn(item, "generateBundle"); ok {
-			p.GenerateBundle = func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+			p.GenerateBundle = func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 				items := make(map[string]any, len(files))
 				for key, file := range files {
 					items[key] = map[string]any{

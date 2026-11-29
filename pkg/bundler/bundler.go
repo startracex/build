@@ -264,7 +264,7 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 	if err := b.minifyFiles(merged, mangleTopLevel); err != nil {
 		return nil, err
 	}
-	hookCtx := plugin.HookCtx{Context: ctx}
+	hookCtx := ctx
 	if err := applyGenerateBundle(opts.Plugins, hookCtx, merged); err != nil {
 		return nil, err
 	}
@@ -627,7 +627,7 @@ func (b *bundler) loadModule(id, path string) error {
 		}
 	}
 
-	hookCtx := plugin.HookCtx{Context: b.ctx}
+	hookCtx := b.ctx
 	var src string
 	var sourceText string
 	loadedFromPlugin := false
@@ -979,7 +979,7 @@ func (b *bundler) runTransform(id, sourceText, code string, mapData *sourcemap.M
 	if len(b.opts.Plugins) == 0 {
 		return code, mapData, false, nil
 	}
-	hookCtx := plugin.HookCtx{Context: b.ctx}
+	hookCtx := b.ctx
 	out, outMap, err := plugin.RunTransform(b.opts.Plugins, hookCtx, code, sourceText, id, mapData)
 	if err != nil {
 		return "", nil, false, err
@@ -1156,7 +1156,7 @@ func lineCol(src string, pos int) (int, int) {
 }
 
 func combineResolveHook(ctx context.Context, plugins []plugin.Plugin, user func(importer, specifier string) (resolved string, ok bool, err error)) func(importer, spec string) (string, bool, bool, error) {
-	hookCtx := plugin.HookCtx{Context: ctx}
+	hookCtx := ctx
 	return func(importer, spec string) (string, bool, bool, error) {
 		id, external, ok, err := plugin.RunResolve(plugins, hookCtx, spec, importer)
 		if err != nil || ok {
@@ -1173,7 +1173,7 @@ func combineResolveHook(ctx context.Context, plugins []plugin.Plugin, user func(
 // applyGenerateBundle runs the hooks and installs their file set. The map key is
 // the stable identity of a file; a hook renames it through FileName, and Sources
 // and Manifest follow that rename by key.
-func applyGenerateBundle(plugins []plugin.Plugin, ctx plugin.HookCtx, result *Result) error {
+func applyGenerateBundle(plugins []plugin.Plugin, ctx context.Context, result *Result) error {
 	if len(plugins) == 0 {
 		return nil
 	}

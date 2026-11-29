@@ -204,7 +204,7 @@ func TestHTMLEntryReachesGenerateBundle(t *testing.T) {
 		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
 		Plugins: []plugin.Plugin{{
 			Name: "inject",
-			GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+			GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 				for key, file := range files {
 					if strings.HasSuffix(key, ".html") {
 						file.Data = strings.Replace(file.Data, "</body>", "<p>injected</p></body>", 1)
@@ -294,11 +294,11 @@ func TestGenerateBundleFileNameFollowsSources(t *testing.T) {
 		Manifest: map[string]string{"/src/main.ts": "dist/main.js"},
 	}
 	err := applyGenerateBundle([]plugin.Plugin{{
-		GenerateBundle: func(_ plugin.HookCtx, files map[string]plugin.File) (map[string]plugin.File, error) {
+		GenerateBundle: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
 			files["dist/main.js"] = plugin.File{Data: "rewritten code", FileName: "dist/main.abc.js"}
 			return files, nil
 		},
-	}}, plugin.HookCtx{}, result)
+	}}, context.Background(), result)
 	if err != nil {
 		t.Fatal(err)
 	}
