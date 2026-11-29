@@ -83,8 +83,8 @@ type Result struct {
 // Link scope-hoists mods into one script or module body.
 func Link(mods map[string]Module, entryID string, opts Options) (Result, error) {
 	ctx := &linkContext{opts: opts}
-	parsed := map[string]*esModule{}
-	var order []string
+	parsed := make(map[string]*esModule, len(mods))
+	order := make([]string, 0, len(mods))
 	for id, mod := range mods {
 		em, err := parseLinkedModule(ctx, id, mod.Code, mod.Path)
 		if err != nil {
@@ -138,7 +138,7 @@ func Link(mods map[string]Module, entryID string, opts Options) (Result, error) 
 		format = "cjs"
 	}
 	code := renderLinked(parsed, order, entry, format, helper, opts.CWD, opts.RootDir, opts.PreserveExports, opts.SourceMap)
-	maps := map[string]string{}
+	maps := make(map[string]string, len(parsed))
 	if opts.SourceMap {
 		for id, m := range parsed {
 			if !m.linkedMap.IsZero() {

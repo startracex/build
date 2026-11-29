@@ -26,6 +26,7 @@ type esModule struct {
 	liveExp       map[string]bool
 	liveLoc       map[string]bool
 	locals        map[string]*esLocal
+	resolved      map[string]expTarget // export name -> target, filled on first successful resolution
 	scanned       map[string]bool
 	scanning      map[string]bool
 	cjsMode       cjsMode
@@ -823,6 +824,23 @@ func (m *esModule) applyRef(mods map[string]*esModule, r ref) error {
 }
 
 func (m *esModule) resolveExport(mods map[string]*esModule, name string, stack map[string]bool) (expTarget, bool, error) {
+	// A name resolves to one binding for the whole link, so a repeat answer costs no walk.
+	// Only successes are kept: a name a cycle cut short may still resolve through another path.
+	if target, ok := m.resolved[name]; ok {
+		return target, true, nil
+	}
+	target, ok, err := m.resolveExportUncached(mods, name, stack)
+	if ok && err == nil {
+		if m.resolved == nil {
+			m.resolved = make(map[string]expTarget, len(m.exports))
+		}
+		m.resolved[name] = target
+	}
+	return target, ok, err
+}
+
+// resolveExportUncached walks the export tables of one module, following re-exports and star exports.
+func (m *esModule) resolveExportUncached(mods map[string]*esModule, name string, stack map[string]bool) (expTarget, bool, error) {
 	key := m.id + "\x00" + name
 	if stack[key] {
 		return expTarget{}, false, nil
@@ -875,6 +893,13 @@ func (m *esModule) resolveExport(mods map[string]*esModule, name string, stack m
 		dep := mods[star]
 		if dep == nil {
 			continue
+		}
+		// A star export usually brings a binding of its own module, and resolving that here
+		// avoids a recursive call, its cycle key, and the name it would have to join.
+		if exp, ok := dep.exports[name]; ok && exp.local != "" && exp.from == "" {
+			if _, alias := dep.imports[exp.local]; !alias {
+				return expTarget{mod: dep, local: exp.local}, true, nil
+			}
 		}
 		target, ok, err := dep.resolveExport(mods, name, stack)
 		if err != nil || ok {
@@ -1614,8 +1639,18 @@ func renderLinked(mods map[string]*esModule, order []string, entry *esModule, fo
 		}
 		sections = append(sections, section{display: modpath.DisplayRel(root, m.osPath()), body: body})
 	}
+	// The section bodies make up most of the file, so the builder is sized once instead of growing into them.
+	size := 0
 	for _, s := range sections {
-		fmt.Fprintf(&b, "// %s\n%s\n\n", s.display, s.body)
+		size += len(s.display) + len(s.body) + 4
+	}
+	b.Grow(size)
+	for _, s := range sections {
+		b.WriteString("// ")
+		b.WriteString(s.display)
+		b.WriteByte('\n')
+		b.WriteString(s.body)
+		b.WriteString("\n\n")
 	}
 	named, def := entry.exportList(mods)
 	extStars := entry.externalStars(mods, map[string]bool{})
@@ -1638,14 +1673,19 @@ func renderLinked(mods map[string]*esModule, order []string, entry *esModule, fo
 			if left, right, ok := strings.Cut(item, " as "); ok {
 				binding, key = left, right
 			}
-			if jsedit.IsIdentifierName(key) {
-				fmt.Fprintf(&b, "  %s: %s,\n", key, binding)
-			} else {
-				fmt.Fprintf(&b, "  %s: %s,\n", strconv.Quote(key), binding)
+			if !jsedit.IsIdentifierName(key) {
+				key = strconv.Quote(key)
 			}
+			b.WriteString("  ")
+			b.WriteString(key)
+			b.WriteString(": ")
+			b.WriteString(binding)
+			b.WriteString(",\n")
 		}
 		if def != "" {
-			fmt.Fprintf(&b, "  default: %s,\n", def)
+			b.WriteString("  default: ")
+			b.WriteString(def)
+			b.WriteString(",\n")
 		}
 		b.WriteString("};\n")
 		return b.String()
@@ -1662,12 +1702,16 @@ func renderLinked(mods map[string]*esModule, order []string, entry *esModule, fo
 	if len(named) > 0 {
 		b.WriteString("export {\n")
 		for _, item := range named {
-			b.WriteString("  " + item + ",\n")
+			b.WriteString("  ")
+			b.WriteString(item)
+			b.WriteString(",\n")
 		}
 		b.WriteString("};\n")
 	}
 	if def != "" {
-		fmt.Fprintf(&b, "export default %s;\n", def)
+		b.WriteString("export default ")
+		b.WriteString(def)
+		b.WriteString(";\n")
 	}
 	for _, spec := range extStars {
 		fmt.Fprintf(&b, "export * from %s;\n", strconv.Quote(spec))

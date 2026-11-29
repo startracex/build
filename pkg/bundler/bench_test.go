@@ -170,6 +170,62 @@ func BenchmarkRebuild(b *testing.B) {
 	})
 }
 
+// writeHeavyGraph writes n modules of lines statements each, plus one entry that re-exports them all.
+// The graph is deep in exports rather than wide, which is what exercises export resolution.
+func writeHeavyGraph(tb testing.TB, dir string, n, lines int) string {
+	tb.Helper()
+	src := filepath.Join(dir, "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		tb.Fatal(err)
+	}
+	for i := range n {
+		var b strings.Builder
+		b.WriteString("import { pick } from \"./util.js\";\n")
+		for l := range lines {
+			fmt.Fprintf(&b, "export function fn%d_%d(a: number, b: number) { return pick(a * %d + b, %d); }\n", i, l, l+1, l)
+		}
+		if err := os.WriteFile(filepath.Join(src, fmt.Sprintf("m%d.ts", i)), []byte(b.String()), 0o644); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(src, "util.ts"), []byte("export function pick<T>(a: T, b: T): T { return a; }\n"), 0o644); err != nil {
+		tb.Fatal(err)
+	}
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "export * from \"./m%d.js\";\n", i)
+	}
+	entry := filepath.Join(src, "main.ts")
+	if err := os.WriteFile(entry, []byte(b.String()), 0o644); err != nil {
+		tb.Fatal(err)
+	}
+	return entry
+}
+
+// BenchmarkHeavyBundle measures a build whose entry re-exports thousands of names through star exports,
+// which is where export resolution dominates the link.
+func BenchmarkHeavyBundle(b *testing.B) {
+	dir := b.TempDir()
+	entry := writeHeavyGraph(b, dir, 120, 60)
+	on, off := true, false
+	run := func(b *testing.B, mapOn *bool) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			if _, err := Generate(context.Background(), Options{
+				Mode:        ModeApp,
+				Concurrency: 8,
+				Entries:     []string{entry},
+				Outputs:     []OutputOptions{{OutFile: filepath.Join(dir, "out", "bundle.js"), SourceMap: mapOn}},
+			}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	b.Run("plain", func(b *testing.B) { run(b, &off) })
+	b.Run("maps", func(b *testing.B) { run(b, &on) })
+}
+
 // BenchmarkLoadGraph isolates the walk and the define rewrite from linking, emitting, and minifying,
 // so the two halves of a build can be compared.
 func BenchmarkLoadGraphSequential(b *testing.B) { benchmarkLoadGraph(b, 1) }
