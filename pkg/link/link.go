@@ -69,6 +69,8 @@ type Options struct {
 	RootDir string
 	// FS reads the package.json files that decide side-effect pruning; nil uses the OS file system.
 	FS vfs.FS
+	// SourceMap builds the per-module maps. A build that emits none skips the remapping work.
+	SourceMap bool
 }
 
 // Result is the linked script plus per-module maps remapped through linker edits.
@@ -135,11 +137,13 @@ func Link(mods map[string]Module, entryID string, opts Options) (Result, error) 
 	if format == "iife" || format == "umd" {
 		format = "cjs"
 	}
-	code := renderLinked(parsed, order, entry, format, helper, opts.CWD, opts.RootDir, opts.PreserveExports)
+	code := renderLinked(parsed, order, entry, format, helper, opts.CWD, opts.RootDir, opts.PreserveExports, opts.SourceMap)
 	maps := map[string]string{}
-	for id, m := range parsed {
-		if !m.linkedMap.IsZero() {
-			maps[id] = m.linkedMap.JSON()
+	if opts.SourceMap {
+		for id, m := range parsed {
+			if !m.linkedMap.IsZero() {
+				maps[id] = m.linkedMap.JSON()
+			}
 		}
 	}
 	return Result{Code: code, Maps: maps}, nil

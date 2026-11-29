@@ -210,6 +210,16 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 	if err != nil {
 		return nil, err
 	}
+	merged, err := b.produce(outputs, roots)
+	if err != nil {
+		return nil, err
+	}
+	return merged.finishResult(write)
+}
+
+// produce emits every output of the loaded graph and returns the whole file set.
+// The graph is read-only here, so one loaded graph can produce its outputs again.
+func (b *bundler) produce(outputs []OutputOptions, roots []string) (*Result, error) {
 	state := newEmitState()
 	merged := &Result{Manifest: map[string]string{}}
 	mangleTopLevel := map[string]struct{}{}
@@ -220,29 +230,32 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 		pages    bool
 	}
 	var manifests []manifestTarget
+	// Outputs that shape the same files differ only by the directory they write to,
+	// so the first one's files serve the rest instead of a second pass over the graph.
+	emitted := map[contentShape]*emittedOutput{}
 	for i, out := range outputs {
-		e := b.newEmitter(state, out)
-		sub, err := e.emit(roots)
-		if err != nil {
-			return nil, err
-		}
-		// Only single-file output emits entry CSS here; split builds do it in emitSplit.
-		// Entry CSS runs before the asset files so the URLs it rewrites are part of the emitted set.
-		if b.outMode == ModeApp && out.OutDir == "" {
-			for _, root := range roots {
-				if err := e.emitEntryCSS(sub, out.OutFile, root); err != nil {
-					return nil, err
+		key, shaped := out.contentShape(b.compilerOpts)
+		var sub *Result
+		if shaped {
+			if prev, ok := emitted[key]; ok {
+				if rebased, ok := rebaseResult(prev.result, prev.root, outputRootOf(out)); ok {
+					sub = rebased
 				}
 			}
 		}
-		// Assets carry this output's public path and name pattern, so each output writes its own copies.
-		if err := e.emitAssetFiles(sub); err != nil {
-			return nil, err
+		if sub == nil {
+			var err error
+			sub, err = b.emitOutput(state, out, roots)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if shaped {
+			emitted[key] = &emittedOutput{result: sub, root: outputRootOf(out)}
 		}
 		if out.Manifest {
 			manifests = append(manifests, manifestTarget{out: out, manifest: sub.Manifest, pages: i == 0})
 		}
-		e.merge()
 		for _, f := range sub.Files {
 			if out.Format != FormatIIFE {
 				mangleTopLevel[f.Path] = struct{}{}
@@ -276,11 +289,34 @@ func build(ctx context.Context, opts Options, write OutputWriter) (*Result, erro
 	if err := b.minifyFiles(merged, mangleTopLevel, shareMinifyOutputs(outputs)); err != nil {
 		return nil, err
 	}
-	hookCtx := ctx
-	if err := applyGenerate(opts.Plugins, hookCtx, merged); err != nil {
+	if err := applyGenerate(b.opts.Plugins, b.ctx, merged); err != nil {
 		return nil, err
 	}
-	return merged.finishResult(write)
+	return merged, nil
+}
+
+// emitOutput produces one output's files from the loaded graph.
+func (b *bundler) emitOutput(state *emitState, out OutputOptions, roots []string) (*Result, error) {
+	e := b.newEmitter(state, out)
+	sub, err := e.emit(roots)
+	if err != nil {
+		return nil, err
+	}
+	// Only single-file output emits entry CSS here; split builds do it in emitSplit.
+	// Entry CSS runs before the asset files so the URLs it rewrites are part of the emitted set.
+	if b.outMode == ModeApp && out.OutDir == "" {
+		for _, root := range roots {
+			if err := e.emitEntryCSS(sub, out.OutFile, root); err != nil {
+				return nil, err
+			}
+		}
+	}
+	// Assets carry this output's public path and name pattern, so each output writes its own copies.
+	if err := e.emitAssetFiles(sub); err != nil {
+		return nil, err
+	}
+	e.merge()
+	return sub, nil
 }
 
 // finishResult converts paths for the host and delivers files when a writer is set.
@@ -333,6 +369,70 @@ func (result *Result) settleRepeats() error {
 	return nil
 }
 
+// emittedOutput is one output's files, kept so a later output that shapes the same files can copy them.
+type emittedOutput struct {
+	result *Result
+	root   string
+}
+
+// rebaseResult copies prev's files under another output's root.
+// Two outputs that shape the same files differ only by where they write them,
+// so the text and the relative paths are the same and only the directory changes.
+// It reports false when a path lands outside the root, which a name pattern can ask for;
+// the caller then emits that output itself.
+func rebaseResult(prev *Result, from, to string) (*Result, bool) {
+	if from == to {
+		return &Result{Files: slices.Clone(prev.Files), Manifest: maps.Clone(prev.Manifest), entry: prev.entry}, true
+	}
+	files := make([]Output, len(prev.Files))
+	for i, file := range prev.Files {
+		path, ok := rebasePath(from, to, file.Path)
+		if !ok {
+			return nil, false
+		}
+		files[i] = Output{Path: path, Data: file.Data}
+	}
+	manifest := make(map[string]string, len(prev.Manifest))
+	for src, out := range prev.Manifest {
+		// A raw import leaves no file of its own, so its marker is not a path to move.
+		if out == manifestInline {
+			manifest[src] = out
+			continue
+		}
+		path, ok := rebasePath(from, to, out)
+		if !ok {
+			return nil, false
+		}
+		manifest[src] = path
+	}
+	return &Result{Files: files, Manifest: manifest, entry: prev.entry}, true
+}
+
+// rebasePath moves p from one output root to another, keeping the relative path.
+func rebasePath(from, to, p string) (string, bool) {
+	if from != "" {
+		rel, err := filepath.Rel(from, p)
+		if err != nil || escapesRoot(rel) {
+			return "", false
+		}
+		return filepath.Join(to, rel), true
+	}
+	// Without a root every path is already relative to the working directory.
+	v := filepath.ToSlash(p)
+	if v == "" || v == "." {
+		return p, true
+	}
+	if filepath.IsAbs(v) || escapesRoot(v) {
+		return "", false
+	}
+	return filepath.Join(to, v), true
+}
+
+// escapesRoot reports whether a relative path leaves the directory it starts from.
+func escapesRoot(rel string) bool {
+	return rel == ".." || strings.HasPrefix(rel, "../")
+}
+
 // nativePaths converts emitted slash paths to host separators for callers and os use.
 func (result *Result) nativePaths() {
 	if result == nil {
@@ -367,12 +467,18 @@ func genCacheKey(s ...string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// unit is one loaded module or asset.
 type unit struct {
 	file   *ast.SourceFile
 	code   string
 	dts    string
 	jsMap  *sourcemap.Map
 	source string
+	// deps names the modules this one imports, so a rebuild can visit them without parsing it again.
+	deps []string
+	// defined marks a module the define/drop rewrite already ran on,
+	// which a rebuild keeps instead of rewriting it twice.
+	defined bool
 	// assetData is an asset's bytes as a string,
 	// converted once at load so every output and page that writes the file shares the copy.
 	// It is empty for a module, whose text is in code.
@@ -410,6 +516,8 @@ type bundler struct {
 	// loadFormat is the module format the graph is parsed for; each output links to its own format.
 	loadFormat Format
 	cache      *cache.TranspileCache
+	// prev is the graph a rebuild reuses unchanged modules from; it is nil once the walk is joined.
+	prev *bundler
 	// pages holds the parsed HTML entries, rendered once every module has an output path.
 	pages []*htmlPage
 	res   *resolve.Resolver
@@ -423,6 +531,9 @@ type bundler struct {
 	// so a second caller waits for the first instead of skipping it,
 	// which keeps a page and a module from racing for one file.
 	assetLoads *concurrent.Map[string, *assetLoad]
+	// inputs names every file the walk read, including the ones a failed build stopped at,
+	// so a watcher can poll them and a rebuild can start again from the same list.
+	inputs *concurrent.Map[string, struct{}]
 	// walk collects the module loads in flight; it is joined before any stage reads the graph.
 	walk *concurrent.ErrGroup
 	// linkCache reuses the file-system lookups linking makes,
@@ -620,6 +731,11 @@ func (b *bundler) load(path string) error {
 
 // loadModule reads a module claimed by this worker and hands its text to processModule.
 func (b *bundler) loadModule(id, path string) error {
+	// An asset module is registered while the import that names it is resolved.
+	// A rebuild reuses an unchanged importer without resolving again, so its assets come back here.
+	if reused, err := b.reloadAsset(id); reused {
+		return err
+	}
 	// Virtual asset ids (path?raw / path?url) are registered in onAsset.
 	if strings.Contains(path, "?") {
 		return fmt.Errorf("missing asset module %s", path)
@@ -642,6 +758,7 @@ func (b *bundler) loadModule(id, path string) error {
 			return nil
 		}
 	}
+	b.inputs.Set(id, struct{}{})
 
 	hookCtx := b.ctx
 	var src string
@@ -665,6 +782,11 @@ func (b *bundler) loadModule(id, path string) error {
 		src = string(srcBytes)
 		sourceText = src
 	}
+	// A rebuild keeps the module the last build transpiled when its text did not change.
+	// Its dependencies are still walked, so the graph reaches exactly what the output needs.
+	if b.keepsUnit(id, sourceText) {
+		return b.reuseUnit(id)
+	}
 	return b.processModule(id, path, src, sourceText, loadedFromPlugin)
 }
 
@@ -680,15 +802,64 @@ func (b *bundler) loadVirtual(path, text string) error {
 		b.loading.Delete(id)
 		return nil
 	}
+	load := func() error {
+		if b.keepsUnit(id, text) {
+			return b.reuseUnit(id)
+		}
+		return b.processModule(id, path, text, text, false)
+	}
 	if b.walk == nil {
 		defer b.loading.Delete(id)
-		return b.processModule(id, path, text, text, false)
+		return load()
 	}
 	b.walk.Go(func() error {
 		defer b.loading.Delete(id)
-		return b.processModule(id, path, text, text, false)
+		return load()
 	})
 	return nil
+}
+
+// keepsUnit reports whether the previous build already holds id, loaded from the same text.
+func (b *bundler) keepsUnit(id, text string) bool {
+	if b.prev == nil {
+		return false
+	}
+	old, ok := b.prev.units.Get(id)
+	return ok && !old.asset && old.source == text
+}
+
+// reuseUnit takes a module the previous build transpiled and walks its dependencies,
+// which is the whole visit an unchanged module needs.
+func (b *bundler) reuseUnit(id string) error {
+	old, ok := b.prev.units.Get(id)
+	if !ok {
+		return fmt.Errorf("missing module %s", id)
+	}
+	b.units.Set(id, old)
+	for _, dep := range old.deps {
+		if err := b.load(dep); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reloadAsset registers an asset module from the previous build again,
+// reading the file it stands for so a changed asset is not carried over.
+// It reports whether id was an asset the previous build loaded.
+func (b *bundler) reloadAsset(id string) (bool, error) {
+	if b.prev == nil {
+		return false, nil
+	}
+	old, ok := b.prev.units.Get(id)
+	if !ok || !old.asset {
+		return false, nil
+	}
+	au, ok := b.prev.assets.Get(id)
+	if !ok {
+		return true, fmt.Errorf("missing asset %s", id)
+	}
+	return true, b.readAsset(id, au.Source, au.Kind)
 }
 
 // processModule parses, transpiles, transforms, and registers one module, then loads what it imports.
@@ -821,16 +992,21 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 		return err
 	}
 	deps = append(deps, extra...)
-	b.units.Set(id, &unit{code: js, source: sourceText, jsMap: jsMap, file: file, verbatim: verbatim})
-
-	// A concurrent build hands each dependency to the walk group, so a wide graph loads in parallel;
-	// a sequential one recurses here, which also makes a cycle end when the claim is already held.
+	// The dependencies are recorded on the unit, so a rebuild can walk them without parsing this module again.
 	seen := make(map[string]bool, len(deps))
+	unique := deps[:0]
 	for _, dep := range deps {
 		if seen[dep] {
 			continue
 		}
 		seen[dep] = true
+		unique = append(unique, dep)
+	}
+	b.units.Set(id, &unit{code: js, source: sourceText, jsMap: jsMap, file: file, verbatim: verbatim, deps: unique})
+
+	// A concurrent build hands each dependency to the walk group, so a wide graph loads in parallel;
+	// a sequential one recurses here, which also makes a cycle end when the claim is already held.
+	for _, dep := range unique {
 		if err := b.load(dep); err != nil {
 			return err
 		}
@@ -897,6 +1073,7 @@ func (b *bundler) loadAsset(abs string, kind asset.Kind) error {
 
 // readAsset performs the one read of an asset and registers it with the graph.
 func (b *bundler) readAsset(id, abs string, kind asset.Kind) error {
+	b.inputs.Set(id, struct{}{})
 	au, err := asset.Load(b.fs, abs, kind, b.rootDir)
 	if err != nil {
 		return err
@@ -955,7 +1132,7 @@ func (b *emitter) emitAssetFiles(result *Result) error {
 			continue
 		}
 		if au.Kind == asset.Raw {
-			result.Manifest[au.Source] = "(inline)"
+			result.Manifest[au.Source] = manifestInline
 			continue
 		}
 		dest := filepath.Join(outRoot, filepath.FromSlash(au.OutPath(b.output.AssetFileNames)))
@@ -967,14 +1144,11 @@ func (b *emitter) emitAssetFiles(result *Result) error {
 
 // outputRoot returns the directory outputs are written under.
 func (b *emitter) outputRoot() string {
-	if b.output.OutDir != "" {
-		return b.output.OutDir
-	}
-	if b.output.OutFile != "" {
-		return filepath.Dir(b.output.OutFile)
-	}
-	return ""
+	return outputRootOf(b.output)
 }
+
+// manifestInline marks a source whose text was inlined into its importer rather than written out.
+const manifestInline = "(inline)"
 
 func manifestOutput(out OutputOptions, manifest map[string]string) []Output {
 	if len(manifest) == 0 {

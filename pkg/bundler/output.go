@@ -1,6 +1,9 @@
 package bundler
 
-import "github.com/startracex/tsgo/pkg/core"
+import (
+	"github.com/startracex/build/pkg/filepath"
+	"github.com/startracex/tsgo/pkg/core"
+)
 
 // OutputOptions configures one emit target, like a Rollup output entry.
 type OutputOptions struct {
@@ -64,6 +67,60 @@ func anySourceMap(outputs []OutputOptions, compilerOpts *core.CompilerOptions) b
 		}
 	}
 	return false
+}
+
+// outputRootOf returns the directory an output writes its files under.
+func outputRootOf(out OutputOptions) string {
+	if out.OutDir != "" {
+		return out.OutDir
+	}
+	if out.OutFile != "" {
+		return filepath.Dir(out.OutFile)
+	}
+	return ""
+}
+
+// contentShape is what decides the bytes one output writes; where they land is left out,
+// since two outputs of one shape differ only by the directory their files go to.
+// A split output lays its files out differently from a single-file one, so the layout is part of it.
+type contentShape struct {
+	minifyShape
+	split          bool
+	outFileBase    string
+	sourceMap      bool
+	declaration    bool
+	declarationMap bool
+}
+
+// contentShape reports the options that shape this output's files.
+// A ManualChunks map decides which modules share a chunk and has no fixed order to compare,
+// so an output that sets one never matches another.
+func (o OutputOptions) contentShape(compilerOpts *core.CompilerOptions) (contentShape, bool) {
+	if len(o.ManualChunks) > 0 {
+		return contentShape{}, false
+	}
+	// The entry's file name reaches the text through the source map comment, so it is part of the shape.
+	base := ""
+	if o.OutFile != "" {
+		base = filepath.Base(o.OutFile)
+	}
+	return contentShape{
+		minifyShape: minifyShape{
+			format:         o.Format,
+			name:           o.Name,
+			nameTemplate:   o.NameTemplate,
+			entryFileNames: o.EntryFileNames,
+			chunkFileNames: o.ChunkFileNames,
+			assetFileNames: o.AssetFileNames,
+			publicPath:     o.PublicPath,
+			depsDir:        o.DepsDir,
+		},
+		split:          o.OutDir != "",
+		outFileBase:    base,
+		sourceMap:      o.sourceMap(compilerOpts),
+		declaration:    o.declaration(compilerOpts),
+		declarationMap: o.declarationMap(compilerOpts),
+	}, true
 }
 
 // The patterns a page-anchored app build falls back to, matching Vite's asset layout: entry scripts,

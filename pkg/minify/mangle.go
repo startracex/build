@@ -125,7 +125,7 @@ func rename(src string, occ occurrence, b *binding) (sourcemap.Edit, bool) {
 	text := b.newName
 	switch occ.form {
 	case formKeyValue:
-		// The key must keep its name so property lookups still match.
+		// The key must keep its name so property lookups still match; the printer adds no space after the colon.
 		text = b.name + ":" + b.newName
 	case formLocalAs:
 		text = b.name + " as " + b.newName

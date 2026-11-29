@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/startracex/build/pkg/bundler"
 	"github.com/startracex/tsgo/pkg/core"
@@ -62,6 +64,7 @@ func run(args []string, stderr, stdout io.Writer) error {
 			&cli.IntFlag{Name: "concurrency", Aliases: []string{"j"}, Usage: "workers for loading, rewriting, and minifying; 0 uses one per CPU, 1 runs every stage inline", Value: 0},
 			&cli.BoolFlag{Name: "manifest", Usage: "write manifest.json of emitted assets"},
 			&cli.StringFlag{Name: "public-path", Aliases: []string{"publicPath"}, Usage: "URL prefix for emitted assets"},
+			&cli.BoolFlag{Name: "watch", Aliases: []string{"w"}, Usage: "rebuild when a file the last build read changes"},
 		},
 		Writer:         stdout,
 		ErrWriter:      stderr,
@@ -356,8 +359,81 @@ func writeBuild(c *cli.Context, ctx context.Context, opts bundler.Options) error
 		fmt.Fprintf(c.App.Writer, "wrote %s\n", file.Path)
 		return nil
 	}
+	if c.Bool("watch") {
+		return watchBuild(c, ctx, opts, write)
+	}
 	_, err := bundler.Build(ctx, opts, write)
 	return err
+}
+
+// watchInterval is how often watchBuild looks for a change.
+const watchInterval = 200 * time.Millisecond
+
+// watchBuild builds once and then again whenever an input changes.
+// It polls the files the last build read, so it needs no platform-specific notifications,
+// and it keeps going after a failed build, since the next save is the fix.
+func watchBuild(c *cli.Context, ctx context.Context, opts bundler.Options, write bundler.OutputWriter) error {
+	builder, err := bundler.NewBuilder(ctx, opts)
+	if err != nil {
+		return err
+	}
+	rebuild := func() error {
+		result, err := builder.Rebuild(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			fmt.Fprintf(c.App.ErrWriter, "build: %s\n", err)
+			return nil
+		}
+		for _, file := range result.Files {
+			if err := write(file); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := rebuild(); err != nil {
+		return err
+	}
+	state := stamps(builder.Inputs())
+	ticker := time.NewTicker(watchInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+		inputs := builder.Inputs()
+		if maps.Equal(stamps(inputs), state) {
+			continue
+		}
+		if err := rebuild(); err != nil {
+			return err
+		}
+		state = stamps(builder.Inputs())
+	}
+}
+
+// stamp identifies one version of a file: a missing input keeps a zero stamp,
+// so a file that comes back counts as a change.
+type stamp struct {
+	mod  time.Time
+	size int64
+}
+
+func stamps(paths []string) map[string]stamp {
+	out := make(map[string]stamp, len(paths))
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			out[path] = stamp{}
+			continue
+		}
+		out[path] = stamp{mod: info.ModTime(), size: info.Size()}
+	}
+	return out
 }
 
 // writeFileString avoids a byte-slice conversion that would copy the whole file.

@@ -1549,7 +1549,7 @@ func (m *esModule) markImport(mods map[string]*esModule, imp *esImport, prop str
 	return markExportProps(mods, dep, imported, imp.props, escapes, map[string]bool{})
 }
 
-func renderLinked(mods map[string]*esModule, order []string, entry *esModule, format string, helper string, cwd, rootDir string, preserve []string) string {
+func renderLinked(mods map[string]*esModule, order []string, entry *esModule, format string, helper string, cwd, rootDir string, preserve []string, sourceMap bool) string {
 	var paths []string
 	for _, id := range order {
 		paths = append(paths, filepath.FromSlash(id))
@@ -1584,7 +1584,7 @@ func renderLinked(mods map[string]*esModule, order []string, entry *esModule, fo
 	}
 	var sections []section
 	for _, m := range sorted {
-		body := strings.TrimSpace(m.renderBody(mods, helper))
+		body := strings.TrimSpace(m.renderBody(mods, helper, sourceMap))
 		if body == "" {
 			continue
 		}
@@ -2002,7 +2002,7 @@ func bindingText(target expTarget, m *esModule) string {
 	return ""
 }
 
-func (m *esModule) renderBody(mods map[string]*esModule, helper string) string {
+func (m *esModule) renderBody(mods map[string]*esModule, helper string, sourceMap bool) string {
 	var chunks []string
 	for _, obj := range m.namespaceLocalObjects(mods) {
 		chunks = append(chunks, obj)
@@ -2021,10 +2021,12 @@ func (m *esModule) renderBody(mods map[string]*esModule, helper string) string {
 		}
 		clean := sanitizeEdits(edits)
 		text := applyEdits(m.src, clean)
-		if !m.jsMap.IsZero() && len(clean) > 0 {
-			m.linkedMap = sourcemap.RemapEdits(m.jsMap, m.src, clean)
-		} else if !m.jsMap.IsZero() {
-			m.linkedMap = m.jsMap
+		if sourceMap {
+			if !m.jsMap.IsZero() && len(clean) > 0 {
+				m.linkedMap = sourcemap.RemapEdits(m.jsMap, m.src, clean)
+			} else if !m.jsMap.IsZero() {
+				m.linkedMap = m.jsMap
+			}
 		}
 		if trimmed := strings.TrimSpace(text); trimmed != "" {
 			// Account for leading trim when remapping was based on full edited text.
@@ -2039,7 +2041,7 @@ func (m *esModule) renderBody(mods map[string]*esModule, helper string) string {
 			}
 			chunks = append(chunks, trimmed)
 		}
-	} else if !m.jsMap.IsZero() {
+	} else if sourceMap && !m.jsMap.IsZero() {
 		m.linkedMap = m.jsMap
 	}
 	if m.cjsMode == cjsStatic {

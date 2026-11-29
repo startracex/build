@@ -60,6 +60,13 @@ func newTranspileCache(fs vfs.FS, cwd, dir string) *cache.TranspileCache {
 }
 
 func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bundler, []string, error) {
+	return loadGraphWith(ctx, opts, outputs, nil)
+}
+
+// loadGraphWith loads the graph, reusing what prev transpiled for every module whose text did not change.
+// The walk still starts at the roots and follows each module's recorded dependencies,
+// so the reachable set, and with it everything the outputs contain, comes out as a full build would.
+func loadGraphWith(ctx context.Context, opts Options, outputs []OutputOptions, prev *bundler) (*bundler, []string, error) {
 	cwd := opts.CWD
 	if cwd == "" {
 		// A wasm build has no working directory; the caller supplies CWD there.
@@ -121,11 +128,13 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 		units:        concurrent.NewMap[string, *unit](0),
 		assets:       concurrent.NewMap[string, *asset.Unit](0),
 		assetLoads:   concurrent.NewMap[string, *assetLoad](0),
+		inputs:       concurrent.NewMap[string, struct{}](0),
 		sourceMap:    anySourceMap(outputs, compilerOpts),
 		compilerOpts: compilerOpts,
 		cache:        transpileCache,
 		pages:        entries.pages,
 		linkCache:    &link.Cache{},
+		prev:         prev,
 	}
 	// Both graph views and the declaration emit are derived from the loaded units alone,
 	// so they are evaluated on first use and read-only afterwards;
@@ -166,7 +175,7 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 			err = b.load(root)
 		}
 		if err != nil {
-			return nil, nil, err
+			return b, nil, err
 		}
 	}
 	// Join the walk before anything reads the graph:
@@ -175,23 +184,28 @@ func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bun
 		err := b.walk.Wait()
 		b.walk = nil
 		if err != nil {
-			return nil, nil, err
+			// The graph is incomplete, but what it read is still the set of files that matter.
+			return b, nil, err
 		}
 	}
 	// Plugin transforms ran during load, so only the define/drop rewrite remains.
 	if err := b.rewriteDefines(); err != nil {
-		return nil, nil, err
+		return b, nil, err
 	}
+	// The walk is over, so nothing reads the previous graph again;
+	// dropping it here keeps one graph in memory rather than two.
+	b.prev = nil
 	return b, roots, nil
 }
 
 // rewriteDefines applies the define/drop rewrite, which parses and folds each module on its own,
 // so modules are rewritten on bounded workers. Ids are sorted first,
 // so a sequential build fails in a fixed order and a concurrent one does not depend on map iteration.
+// A module a rebuild reused already went through this pass, so it is skipped rather than rewritten twice.
 func (b *bundler) rewriteDefines() error {
 	var ids []string
 	for id, unit := range b.units.Iterator() {
-		if unit.asset {
+		if unit.asset || unit.defined {
 			continue
 		}
 		ids = append(ids, id)
@@ -206,6 +220,7 @@ func (b *bundler) rewriteDefines() error {
 		}
 		next := *unit
 		next.code = rewritten
+		next.defined = true
 		if len(stages) > 0 {
 			if next.verbatim && next.jsMap.IsZero() {
 				// A verbatim module maps line to line, so stages move it with the rewritten text.

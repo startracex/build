@@ -132,6 +132,44 @@ func benchmarkGenerate(b *testing.B, workers int) {
 	}
 }
 
+// BenchmarkRebuild compares a from-scratch build with a rebuild of the same files,
+// which reuses every module the previous build transpiled.
+func BenchmarkRebuild(b *testing.B) {
+	dir := b.TempDir()
+	entry := writeModuleGraph(b, dir, 400)
+	opts := Options{
+		Mode:        ModeApp,
+		Concurrency: 8,
+		Entries:     []string{entry},
+		Outputs:     []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
+	}
+	ctx := context.Background()
+	b.Run("full", func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			if _, err := Generate(ctx, opts); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("rebuild", func(b *testing.B) {
+		builder, err := NewBuilder(ctx, opts)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := builder.Rebuild(ctx); err != nil {
+			b.Fatal(err)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			if _, err := builder.Rebuild(ctx); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
 // BenchmarkLoadGraph isolates the walk and the define rewrite from linking, emitting, and minifying,
 // so the two halves of a build can be compared.
 func BenchmarkLoadGraphSequential(b *testing.B) { benchmarkLoadGraph(b, 1) }

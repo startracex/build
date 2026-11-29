@@ -25,7 +25,8 @@ type opaque struct {
 
 // print drops trivia, keeps one space where two tokens would merge,
 // and adds the semicolons that the removed line breaks used to supply.
-func print(cache *sourceCache, src string, org *origin) (string, []sourcemap.Point, error) {
+// renames are emitted in place of the tokens they start, which saves writing them into the text first.
+func print(cache *sourceCache, src string, org *origin, renames []sourcemap.Edit) (string, []sourcemap.Point, error) {
 	file, err := cache.parseTree(src)
 	if err != nil {
 		return "", nil, err
@@ -33,6 +34,7 @@ func print(cache *sourceCache, src string, org *origin) (string, []sourcemap.Poi
 	p := &printer{
 		src:  src,
 		org:  org,
+		ren:  renames,
 		need: semicolonPoints(src, file),
 		drop: droppableSemicolons(src, file),
 		copy: opaqueSpans(src, file),
@@ -53,6 +55,7 @@ type printer struct {
 	need []int    // statement ends that must keep an explicit ;
 	drop []int    // ; tokens a closing brace makes redundant
 	copy []opaque // ranges copied verbatim
+	ren  []sourcemap.Edit
 
 	di   int // cursor into drop
 	b    strings.Builder
@@ -61,6 +64,7 @@ type printer struct {
 	col  int
 	last byte
 	ni   int
+	ri   int // cursor into ren
 }
 
 func (p *printer) run() error {
@@ -100,6 +104,19 @@ func (p *printer) run() error {
 		}
 		if kind == ast.KindSemicolonToken && p.droppable(start) {
 			pos = end
+			continue
+		}
+		// A renamed name replaces the token it starts; the edit may cover more than that token,
+		// as a shorthand property or an import specifier keeps its original name.
+		for p.ri < len(p.ren) && p.ren[p.ri].Start < start {
+			p.ri++
+		}
+		if p.ri < len(p.ren) && p.ren[p.ri].Start == start {
+			edit := p.ren[p.ri]
+			p.flush(start)
+			p.emit(start, edit.Text)
+			pos = edit.End
+			p.ri++
 			continue
 		}
 		p.flush(start)

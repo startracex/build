@@ -180,6 +180,54 @@ export const src = icon;
 	}
 }
 
+// Two outputs that differ only by directory emit the same files.
+// The second one copies the first instead of linking the graph again,
+// so every path it reports has to move with its own root.
+func TestOutputsShareOneLink(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "dep.ts"), "export const value = 1;\n")
+	writeFile(t, filepath.Join(dir, "index.ts"), `import { value } from "./dep";
+export const doubled = value * 2;
+`)
+	first := filepath.Join(dir, "first")
+	second := filepath.Join(dir, "second")
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{
+			{Format: FormatESM, OutDir: first},
+			{Format: FormatESM, OutDir: second},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, f := range result.Files {
+		files[filepath.ToSlash(f.Path)] = f.Data
+	}
+	firstRoot := filepath.ToSlash(first) + "/"
+	secondRoot := filepath.ToSlash(second) + "/"
+	count := 0
+	for path, data := range files {
+		rel, ok := strings.CutPrefix(path, firstRoot)
+		if !ok {
+			continue
+		}
+		count++
+		other, ok := files[secondRoot+rel]
+		if !ok {
+			t.Fatalf("%s is missing from the second output: %v", rel, pathsOf(result.Files))
+		}
+		if other != data {
+			t.Fatalf("%s differs between outputs", rel)
+		}
+	}
+	if count == 0 {
+		t.Fatalf("first output wrote nothing: %v", pathsOf(result.Files))
+	}
+}
+
 // A page is written under the first output's root,
 // so it has to link to that output's files rather than to whichever output published last.
 func TestPageLinksFirstOutput(t *testing.T) {

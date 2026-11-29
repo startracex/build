@@ -93,24 +93,26 @@ func Minify(fileName, src string, opts Options) (Result, error) {
 			cur = next
 		}
 	}
+	var renames []sourcemap.Edit
 	if opts.Mangle {
-		edits, err := mangle(tree, cur, opts.MangleTopLevel)
+		// The renames are handed to the printer rather than written into the text:
+		// the printer already walks the token stream of this tree, so one parse serves both the analysis
+		// and the output, and no renamed text has to be parsed again.
+		var err error
+		renames, err = mangle(tree, cur, opts.MangleTopLevel)
 		if err != nil {
 			return Result{}, err
 		}
-		if len(edits) > 0 {
-			next, err := applyStage(cur, edits)
-			if err != nil {
-				return Result{}, err
-			}
-			stages = append(stages, stage{source: cur, edits: edits})
-			cur = next
-		}
 	}
-	code, points, err := print(tree, cur, newOrigin(body, lineOffset, stages))
+	code, points, err := print(tree, cur, newOrigin(body, lineOffset, stages), renames)
 	if err != nil {
 		return Result{}, err
 	}
+	return assemble(fileName, src, shebang, lineOffset, code, points)
+}
+
+// assemble restores the shebang and builds the map of the printed text.
+func assemble(fileName, src, shebang string, lineOffset int, code string, points []sourcemap.Point) (Result, error) {
 	if shebang != "" {
 		code = shebang + "\n" + code
 	}
@@ -210,8 +212,11 @@ func parse(src string) (*ast.SourceFile, error) {
 		}
 		return nil, fmt.Errorf("minify: syntax error at offset %d", diag.Pos())
 	}
-	if jsx := findJSX(file.AsNode()); jsx != nil {
-		return nil, fmt.Errorf("minify: JSX output is not supported, transform it first")
+	// A JSX element always contains '<', so text without one needs no walk to rule it out.
+	if strings.IndexByte(src, '<') >= 0 {
+		if jsx := findJSX(file.AsNode()); jsx != nil {
+			return nil, fmt.Errorf("minify: JSX output is not supported, transform it first")
+		}
 	}
 	return file, nil
 }

@@ -53,6 +53,8 @@ func (e *emitter) linkModules(lc linkContext, entryID string, preserve []string)
 		CWD:             e.cwd,
 		RootDir:         e.rootDir,
 		FS:              e.fs,
+		// An output without a map would discard it, so the linker skips building one.
+		SourceMap: e.output.sourceMap(e.compilerOpts),
 	})
 	if err != nil {
 		return "", nil, err
