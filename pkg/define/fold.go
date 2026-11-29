@@ -87,8 +87,7 @@ func (f *folder) keepBranch(n, keep, dead *ast.Node) {
 	}
 	statements := block.Statements.Nodes
 	if len(statements) == 1 {
-		// Unwrap a single statement to avoid a bare block;
-		// fold it next pass since an inner edit would overlap the header range.
+		// Unwrap a single statement to avoid a bare block; fold it next pass since an inner edit would overlap the header range.
 		first := statements[0]
 		end := block.End()
 		if dead != nil {

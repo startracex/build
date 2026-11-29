@@ -143,8 +143,7 @@ func (w *rewriter) match(n *ast.Node) (rule, bool) {
 	return rule{}, false
 }
 
-// chain renders a static property chain ("process.env.NODE_ENV"),
-// failing for optional/computed access and non-free roots.
+// chain renders a static property chain ("process.env.NODE_ENV"), failing for optional/computed access and non-free roots.
 func (w *rewriter) chain(n *ast.Node) (string, bool) {
 	var parts []string
 	for cur := n; cur != nil; {
@@ -273,8 +272,7 @@ func leadingComment(trivia string) bool {
 	return strings.Contains(trivia, "//") || strings.Contains(trivia, "/*")
 }
 
-// statementSeparator returns text that must remain at a deletion point so the next line cannot join
-// the previous statement via automatic semicolon insertion.
+// statementSeparator returns text that must remain at a deletion point so the next line cannot join the previous statement via automatic semicolon insertion.
 func statementSeparator(src string, end int) string {
 	if asiHazard(src, end) {
 		return ";"

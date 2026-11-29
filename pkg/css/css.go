@@ -148,8 +148,7 @@ func Minify(src string) (string, error) {
 	return out.String(), nil
 }
 
-// SplitSuffix separates a query or fragment from a URL,
-// so the file part can be resolved and the suffix put back.
+// SplitSuffix separates a query or fragment from a URL, so the file part can be resolved and the suffix put back.
 func SplitSuffix(value string) (path, suffix string) {
 	if i := strings.IndexAny(value, "?#"); i >= 0 {
 		return value[:i], value[i:]

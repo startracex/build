@@ -19,8 +19,7 @@ func ModuleID(path string) string {
 
 // NodeModulesRel returns the path of abs inside its package, using the innermost node_modules directory.
 // The last match wins because package managers nest stores (node_modules/.pnpm/<pkg>@<version>/node_modules/<pkg>).
-// Comparison ignores case (Windows/macOS) and drops query or fragment so a cache-busting suffix
-// cannot reach an output name.
+// Comparison ignores case (Windows/macOS) and drops query or fragment so a cache-busting suffix cannot reach an output name.
 func NodeModulesRel(abs string) (string, bool) {
 	if abs == "" {
 		return "", false

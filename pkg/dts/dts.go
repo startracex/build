@@ -36,8 +36,7 @@ type Options struct {
 	// target, JSX, strict family, "lib", "types", "paths", "moduleResolution", decorator settings, and declaration maps;
 	// declaration-only switches are always set by this package.
 	CompilerOptions *core.CompilerOptions
-	// BaseURL stands in for the removed tsconfig "baseUrl" option so bare specifiers still resolve
-	// against the project root as in TypeScript 5.
+	// BaseURL stands in for the removed tsconfig "baseUrl" option so bare specifiers still resolve against the project root as in TypeScript 5.
 	BaseURL resolve.BaseURLFallback
 	// FS reads the program sources. Nil uses the OS file system.
 	FS vfs.FS
@@ -50,8 +49,7 @@ type Options struct {
 	SingleThread     bool
 }
 
-// declarationCompilerOptions honours tsconfig type-checking and inference options and always sets
-// the declaration-only switches.
+// declarationCompilerOptions honours tsconfig type-checking and inference options and always sets the declaration-only switches.
 func declarationCompilerOptions(opts Options) *core.CompilerOptions {
 	compilerOpts := &core.CompilerOptions{
 		Declaration:          core.TSTrue,

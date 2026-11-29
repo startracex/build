@@ -211,17 +211,19 @@ func boolFieldOrNil(obj js.Value, key string) *bool {
 
 func optionsFromJS(value js.Value) (bundler.Options, error) {
 	opts := bundler.Options{
-		Entries:    stringArray(value.Get("entries")),
-		Mode:       bundler.Mode(stringField(value, "mode")),
-		RootDir:    stringField(value, "rootDir"),
-		External:   stringArray(value.Get("external")),
-		Bundle:     boolField(value, "bundle"),
-		Conditions: stringArray(value.Get("conditions")),
-		Define:     objectStringMap(value.Get("define")),
-		Drop:       stringArray(value.Get("drop")),
-		Alias:      objectStringMap(value.Get("alias")),
-		CacheDir:   stringField(value, "cacheDir"),
-		CWD:        stringField(value, "cwd"),
+		Entries:     stringArray(value.Get("entries")),
+		Mode:        bundler.Mode(stringField(value, "mode")),
+		RootDir:     stringField(value, "rootDir"),
+		External:    stringArray(value.Get("external")),
+		Bundle:      boolField(value, "bundle"),
+		Conditions:  stringArray(value.Get("conditions")),
+		Define:      objectStringMap(value.Get("define")),
+		Drop:        stringArray(value.Get("drop")),
+		Alias:       objectStringMap(value.Get("alias")),
+		CacheDir:    stringField(value, "cacheDir"),
+		CWD:         stringField(value, "cwd"),
+		Minify:      boolField(value, "minify"),
+		Concurrency: int(numberField(value, "concurrency")),
 	}
 
 	if jsx := stringField(value, "jsx"); jsx != "" {

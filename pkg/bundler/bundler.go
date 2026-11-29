@@ -1,12 +1,3 @@
-// Package bundler builds a JavaScript or TypeScript program with tsgo and resolves imports through
-// its bundler resolver.
-// App mode links one bundle per entry; library mode emits one file per local module and leaves bare imports external.
-// Externals stay as import/require calls, and source maps and declarations are off unless set, as in tsc.
-// Options supports multiple outputs, Define/Drop, Alias, asset queries, CSS, HTML entries, a resolve hook,
-// and a transpile cache.
-// App mode with OutDir splits shared modules and import() targets into chunk files.
-// Compiler options from tsconfig reach emit through Options.CompilerOptions.
-// With Options.FS and Options.CWD, a build never uses the OS file system and can run on a virtual FS in wasm.
 package bundler
 
 import (
@@ -118,8 +109,7 @@ type Options struct {
 	Drop []string
 	// Minify shrinks every emitted JavaScript and CSS file, keeping JavaScript source maps aligned.
 	Minify bool
-	// Entries lists root files; the first is the primary entry,
-	// and library mode emits every root and its imported modules.
+	// Entries lists root files; the first is the primary entry, and library mode emits every root and its imported modules.
 	Entries []string
 	// External package names or specifiers are left as import/require calls.
 	External []string
@@ -565,8 +555,7 @@ type emitter struct {
 	entryCSS map[string]map[string]string
 }
 
-// newEmitter gives one output private copies of everything it may change and a handle on the state
-// every output publishes into.
+// newEmitter gives one output private copies of everything it may change and a handle on the state every output publishes into.
 func (b *bundler) newEmitter(state *emitState, out OutputOptions) *emitter {
 	sources, entryCSS := state.snapshot()
 	return &emitter{

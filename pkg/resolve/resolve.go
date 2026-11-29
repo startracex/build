@@ -415,8 +415,7 @@ func (r *Resolver) lookupWithCompiler(importer, spec string) (string, bool, erro
 	if resolved == nil || !resolved.IsResolved() {
 		return "", false, nil
 	}
-	// Later reads use this path as the module id,
-	// so it must not cross a reparse point the file system refuses to traverse.
+	// Later reads use this path as the module id, so it must not cross a reparse point the file system refuses to traverse.
 	raw := r.fs.realNative(filepath.FromSlash(resolved.ResolvedFileName.AsString()))
 	abs, err := modpath.AbsFile(r.fs, r.cwd, raw)
 	if err != nil {

@@ -73,8 +73,7 @@ func ApplyDefineDrop(src string, defines map[string]string, drop []string) (stri
 	return cur, stages, nil
 }
 
-// Validate reports the first invalid define key, value, or directive;
-// a malformed value must fail before reaching output.
+// Validate reports the first invalid define key, value, or directive; a malformed value must fail before reaching output.
 func Validate(defines map[string]string, drop []string) error {
 	if _, err := compile(defines); err != nil {
 		return err
