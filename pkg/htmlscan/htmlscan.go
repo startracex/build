@@ -30,10 +30,10 @@ type Tag struct {
 	// Attrs holds the attributes in source order.
 	Attrs []Attr
 	// Text is the raw body of a script, style, textarea, or title element.
-	Text   string
-	Start  int // offset of '<'
-	End    int // offset just past '>'
-	Body   Range
+	Text  string
+	Start int // offset of '<'
+	End   int // offset just past '>'
+	Body  Range
 }
 
 // Attr is one attribute; Start and End bound its value with the quotes excluded.

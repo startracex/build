@@ -16,6 +16,7 @@ import (
 	"github.com/startracex/build/pkg/asset"
 	"github.com/startracex/build/pkg/cache"
 	"github.com/startracex/build/pkg/compileropts"
+	"github.com/startracex/build/pkg/define"
 	"github.com/startracex/build/pkg/filepath"
 	"github.com/startracex/build/pkg/jsedit"
 	"github.com/startracex/build/pkg/link"
@@ -477,7 +478,6 @@ type unit struct {
 	// It is empty for a module, whose text is in code.
 	assetData string
 	asset     bool
-	json      bool
 	// verbatim marks a module whose emit only reformatted the source, keeping its text and identity map.
 	verbatim bool
 }
@@ -543,6 +543,9 @@ type bundler struct {
 	// loadFormat is the module format the graph is parsed for; each output links to its own format.
 	loadFormat Format
 	cache      *cache.TranspileCache
+	// redefine applies this build's define/drop rules, which are compiled once because
+	// compiling is what validates them and parses every defined value.
+	redefine *define.Rewriter
 	// prev is the graph a rebuild reuses unchanged modules from; it is nil once the walk is joined.
 	prev *bundler
 	// pages holds the parsed HTML entries, rendered once every module has an output path.
@@ -687,6 +690,8 @@ type emitter struct {
 	// sources and entryCSS are this output's own contributions, published by merge.
 	sources  map[string]string
 	entryCSS map[string]map[string]string
+	// displayRoot is the base a split output names module sections from, fixed before its files link.
+	displayRoot string
 }
 
 // newEmitter gives one output private copies of everything it may change and a handle on the state every output publishes into.
@@ -711,12 +716,16 @@ func (e *emitter) merge() {
 }
 
 // linkContext is what one Link call needs beyond the graph:
-// the module format and the chunk its imports resolve from.
+// the module format, the chunk its imports resolve from, and which modules it reads as internal.
 // Passing them keeps the emitter free of link-time state,
 // so several chunks link without saving and restoring fields.
 type linkContext struct {
 	format Format
 	chunk  string
+	// internal names the modules this file contains; nil means every loaded module.
+	// A module the build put in another chunk reaches this file as an external import,
+	// so the linker would parse a body no output of this file reflects.
+	internal map[string]bool
 }
 
 // claim marks a module as being loaded, returning false when a worker already owns it.
@@ -911,10 +920,10 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 				name = "data"
 			}
 			text := "const " + name + " = " + payload + ";\nexport default " + name + ";\n"
-			b.units.Set(id, &unit{code: text, source: sourceText, json: true, dts: "declare const " + name + ": any;\nexport default " + name + ";\n"})
+			b.units.Set(id, &unit{code: text, source: sourceText, dts: "declare const " + name + ": any;\nexport default " + name + ";\n"})
 			return nil
 		}
-		b.units.Set(id, &unit{code: "module.exports = " + payload + ";\n", source: sourceText, json: true})
+		b.units.Set(id, &unit{code: "module.exports = " + payload + ";\n", source: sourceText})
 		return nil
 	}
 

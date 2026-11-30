@@ -466,8 +466,8 @@ func (m *esModule) renderCJSDynamic(mods map[string]*esModule, helper string) []
 	return out
 }
 
+// renderCJSStatic emits the bindings of a statically analyzed CommonJS module.
 func (m *esModule) renderCJSStatic(mods map[string]*esModule) []string {
-	_ = mods
 	seen := map[string]bool{}
 	var ordered []string
 	for _, name := range m.cjsNamedOrder {
@@ -588,9 +588,14 @@ func cjsFactoryPreferredName(id string) string {
 	return "require_" + base
 }
 
+// needsCommonJSHelper reports whether m wraps its body, so the __commonJS helper is emitted for it.
+func (m *esModule) needsCommonJSHelper() bool {
+	return m.cjsMode == cjsDynamic && (m.liveLoc[cjsRequireLocal] || m.liveLoc[cjsExportsLocal])
+}
+
 func anyCJSDynamic(mods []*esModule) bool {
 	for _, m := range mods {
-		if m.cjsMode == cjsDynamic && (m.liveLoc[cjsRequireLocal] || m.liveLoc[cjsExportsLocal]) {
+		if m.needsCommonJSHelper() {
 			return true
 		}
 	}
@@ -599,7 +604,7 @@ func anyCJSDynamic(mods []*esModule) bool {
 
 func anyCJSDynamicMap(mods map[string]*esModule) bool {
 	for _, m := range mods {
-		if m.cjsMode == cjsDynamic && (m.liveLoc[cjsRequireLocal] || m.liveLoc[cjsExportsLocal]) {
+		if m.needsCommonJSHelper() {
 			return true
 		}
 	}

@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
+
+	"github.com/startracex/build/pkg/link"
 )
 
 // TestSharedChunkKeepsSideEffectImports guards an import with no bindings whose module moves into a shared chunk:
@@ -94,4 +97,39 @@ console.log(JSON.stringify(m));
 	if got.A != "VENDOR-UTIL-a" {
 		t.Fatalf("shared chunk entry = %q", got.A)
 	}
+}
+
+// TestInternalModulesKeepsEntryAndPreserve guards the link input of one split file:
+// it holds the modules the file contains plus the entry and preserved ones the linker must find,
+// so a module of another chunk is never parsed for a file that only imports it externally.
+func TestInternalModulesKeepsEntryAndPreserve(t *testing.T) {
+	mods := map[string]link.Module{
+		"entry.js":     {ID: "entry.js"},
+		"own.js":       {ID: "own.js"},
+		"chunked.js":   {ID: "chunked.js"},
+		"shared.js":    {ID: "shared.js"},
+		"unknown.js":   {ID: "unknown.js"},
+		"preserved.js": {ID: "preserved.js"},
+	}
+	// internal is a set: it names the modules this file contains, and the map value is unused.
+	view := internalModules(mods, map[string]bool{"own.js": true}, "entry.js", []string{"preserved.js"})
+	for _, id := range []string{"entry.js", "own.js", "preserved.js"} {
+		if _, ok := view[id]; !ok {
+			t.Fatalf("%s missing from the link input: %v", id, mapKeys(view))
+		}
+	}
+	for _, id := range []string{"chunked.js", "shared.js", "unknown.js"} {
+		if _, ok := view[id]; ok {
+			t.Fatalf("%s should not be linked into this file: %v", id, mapKeys(view))
+		}
+	}
+}
+
+func mapKeys(mods map[string]link.Module) []string {
+	out := make([]string, 0, len(mods))
+	for id := range mods {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
 }

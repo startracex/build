@@ -31,13 +31,14 @@ func print(cache *sourceCache, src string, org *origin, renames []sourcemap.Edit
 	if err != nil {
 		return "", nil, err
 	}
+	meta := scanPrintMeta(src, file)
 	p := &printer{
 		src:  src,
 		org:  org,
 		ren:  renames,
-		need: semicolonPoints(src, file),
-		drop: droppableSemicolons(src, file),
-		copy: opaqueSpans(src, file),
+		need: meta.need,
+		drop: meta.drop,
+		copy: meta.copy,
 	}
 	p.b.Grow(len(src))
 	if err := p.run(); err != nil {
@@ -165,45 +166,71 @@ func (p *printer) emit(start int, text string) {
 	p.last = text[len(text)-1]
 }
 
-// semicolonPoints lists statement ends whose line break disappears, so a ; must take its place.
-func semicolonPoints(src string, file *ast.SourceFile) []int {
-	var points []int
-	walk(file.AsNode(), func(n *ast.Node) {
-		if !needsSemicolon(n.Kind) {
-			return
-		}
-		end := n.End()
-		if end <= 0 || end > len(src) || src[end-1] == ';' {
-			return
-		}
-		switch nextSignificant(src, end) {
-		case '}', 0:
-			// A closing brace or the end of the file terminates the statement already.
-			return
-		}
-		points = append(points, end)
-	})
-	sort.Ints(points)
-	return dedupe(points)
+// printMeta is what the printer has to know about a tree before it walks the tokens:
+// where a ; must stand in for a removed line break, where one is redundant,
+// and which ranges the scanner cannot tokenize on its own.
+type printMeta struct {
+	need []int
+	drop []int
+	copy []opaque
 }
 
-// droppableSemicolons lists statement terminators that a following closing brace makes redundant.
-func droppableSemicolons(src string, file *ast.SourceFile) []int {
-	var out []int
+// scanPrintMeta collects the three lists in one walk, since each of them looks at every node.
+func scanPrintMeta(src string, file *ast.SourceFile) printMeta {
+	var meta printMeta
 	walk(file.AsNode(), func(n *ast.Node) {
-		if !needsSemicolon(n.Kind) {
-			return
+		if needsSemicolon(n.Kind) {
+			if end := n.End(); end > 0 && end <= len(src) {
+				hasSemi := src[end-1] == ';'
+				switch nextSignificant(src, end) {
+				case '}':
+					// A closing brace terminates the statement, so a written ; before it is redundant.
+					if hasSemi {
+						meta.drop = append(meta.drop, end-1)
+					}
+				case 0:
+					// The end of the file terminates the statement already.
+				default:
+					if !hasSemi {
+						meta.need = append(meta.need, end)
+					}
+				}
+			}
 		}
-		end := n.End()
-		if end <= 0 || end > len(src) || src[end-1] != ';' {
-			return
-		}
-		if nextSignificant(src, end) == '}' {
-			out = append(out, end-1)
+		switch n.Kind {
+		case ast.KindRegularExpressionLiteral, ast.KindNoSubstitutionTemplateLiteral:
+			meta.addOpaque(src, n)
+		case ast.KindTemplateExpression:
+			template := n.AsTemplateExpression()
+			meta.addOpaque(src, template.Head.AsNode())
+			if template.TemplateSpans == nil {
+				return
+			}
+			for _, span := range template.TemplateSpans.Nodes {
+				if span == nil || span.Kind != ast.KindTemplateSpan {
+					continue
+				}
+				meta.addOpaque(src, span.AsTemplateSpan().Literal.AsNode())
+			}
 		}
 	})
-	sort.Ints(out)
-	return dedupe(out)
+	sort.Ints(meta.need)
+	meta.need = dedupe(meta.need)
+	sort.Ints(meta.drop)
+	meta.drop = dedupe(meta.drop)
+	sort.Slice(meta.copy, func(i, j int) bool { return meta.copy[i].start < meta.copy[j].start })
+	return meta
+}
+
+// addOpaque records the token range of n, which the scanner must copy verbatim.
+func (m *printMeta) addOpaque(src string, n *ast.Node) {
+	if n == nil {
+		return
+	}
+	start, end := jsedit.TokenStart(src, n), n.End()
+	if start < end {
+		m.copy = append(m.copy, opaque{start: start, end: end})
+	}
 }
 
 func dedupe(sorted []int) []int {
@@ -259,40 +286,6 @@ func nextSignificant(src string, pos int) byte {
 		}
 	}
 	return 0
-}
-
-// opaqueSpans lists the byte ranges the scanner cannot tokenize on its own.
-func opaqueSpans(src string, file *ast.SourceFile) []opaque {
-	var spans []opaque
-	add := func(n *ast.Node) {
-		if n == nil {
-			return
-		}
-		start, end := jsedit.TokenStart(src, n), n.End()
-		if start < end {
-			spans = append(spans, opaque{start: start, end: end})
-		}
-	}
-	walk(file.AsNode(), func(n *ast.Node) {
-		switch n.Kind {
-		case ast.KindRegularExpressionLiteral, ast.KindNoSubstitutionTemplateLiteral:
-			add(n)
-		case ast.KindTemplateExpression:
-			template := n.AsTemplateExpression()
-			add(template.Head.AsNode())
-			if template.TemplateSpans == nil {
-				return
-			}
-			for _, span := range template.TemplateSpans.Nodes {
-				if span == nil || span.Kind != ast.KindTemplateSpan {
-					continue
-				}
-				add(span.AsTemplateSpan().Literal.AsNode())
-			}
-		}
-	})
-	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
-	return spans
 }
 
 // needSpace reports whether prev and next would merge into a different token.

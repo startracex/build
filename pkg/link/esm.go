@@ -1694,9 +1694,9 @@ func renderLinked(mods map[string]*esModule, order []string, entry *esModule, fo
 		for _, spec := range extStars {
 			fmt.Fprintf(&b, "export * from %s;\n", strconv.Quote(spec))
 		}
-		if !strings.Contains(b.String(), "import ") && !strings.Contains(b.String(), "export ") {
-			b.WriteString("export {};\n")
-		}
+		// A module with no exports still has to read as one, or a consumer decides by file extension.
+		// That depends on the module set, never on text in the body, which may spell "import" in a string.
+		b.WriteString("export {};\n")
 		return b.String()
 	}
 	if len(named) > 0 {
@@ -2084,7 +2084,7 @@ func (m *esModule) renderBody(mods map[string]*esModule, helper string, sourceMa
 			edits = append(edits, m.statementEdits(mods, stmt)...)
 		}
 		clean := sanitizeEdits(edits)
-		text := applyEdits(m.src, clean)
+		text := applySanitized(m.src, clean)
 		if sourceMap {
 			if !m.jsMap.IsZero() && len(clean) > 0 {
 				m.linkedMap = sourcemap.RemapEdits(m.jsMap, m.src, clean)
@@ -2276,7 +2276,7 @@ func (m *esModule) statementEdits(mods map[string]*esModule, stmt *ast.Node) []s
 			if r.external || r.module == "" {
 				return
 			}
-			edits = append(edits, sourcemap.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: dynamicNamespace(mods, r.module)})
+			edits = append(edits, sourcemap.Edit{Start: jsedit.TokenStart(m.src, r.node), End: r.node.End(), Text: m.dynamicNamespace(mods, r.module)})
 		}
 	})
 	for _, loc := range m.locals {
@@ -2413,13 +2413,11 @@ func objectIdent(n *ast.Node) *ast.Node {
 	return nil
 }
 
-func dynamicNamespace(mods map[string]*esModule, id string) string {
-	for _, m := range mods {
-		if m != nil && m.ctx != nil {
-			if expr, ok := m.ctx.splitDynamicImport(id); ok {
-				return expr
-			}
-			break
+// dynamicNamespace renders the namespace object an internal import() resolves to.
+func (m *esModule) dynamicNamespace(mods map[string]*esModule, id string) string {
+	if m.ctx != nil {
+		if expr, ok := m.ctx.splitDynamicImport(id); ok {
+			return expr
 		}
 	}
 	dep := mods[id]

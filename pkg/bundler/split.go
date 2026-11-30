@@ -167,6 +167,13 @@ func (b *emitter) emitSplit(entries []string) (*Result, error) {
 	// it is the one memo the workers share,
 	// and filling it on first use would let two of them write it at the same time.
 	b.linkInput()
+	// The linker names each module section from a root it derives from the modules it parses,
+	// and a file that holds only part of the graph would narrow that root.
+	// Fixing it here from the whole graph keeps every file of this output naming modules alike.
+	b.displayRoot = b.rootDir
+	if b.displayRoot == "" {
+		b.displayRoot = modpath.DisplayRoot(b.cwd, b.graphPaths())
+	}
 	chunkJS, err := b.linkPlans(plans)
 	if err != nil {
 		return nil, err
@@ -198,7 +205,12 @@ func (b *emitter) emitSplit(entries []string) (*Result, error) {
 		if entryDir != "" {
 			chunk = entryDir + "/index.js"
 		}
-		entryPlans[i] = entryPlan{entry: e, rel: rel, chunk: chunk}
+		entryPlans[i] = entryPlan{
+			entry:    e,
+			rel:      rel,
+			chunk:    chunk,
+			internal: b.entryModules(modpath.ModuleID(e), chunk, entrySync),
+		}
 	}
 	entryFiles, err := b.linkEntries(entryPlans)
 	if err != nil {
@@ -244,6 +256,8 @@ type entryPlan struct {
 	entry string
 	rel   string
 	chunk string
+	// internal names the modules this entry file holds, which is what the linker parses for it.
+	internal map[string]bool
 }
 
 // entryFile is the linked result of one entry.
@@ -280,7 +294,10 @@ func (b *emitter) linkEntries(plans []entryPlan) ([]entryFile, error) {
 	}
 	err := parallel(b.ctx, b.concurrency, len(plans), func(i int) error {
 		plan := plans[i]
-		linked, linkedMaps, err := b.linkModules(linkContext{format: linkFmt, chunk: plan.chunk}, modpath.ModuleID(plan.entry), nil)
+		linked, linkedMaps, err := b.linkModules(
+			linkContext{format: linkFmt, chunk: plan.chunk, internal: plan.internal},
+			modpath.ModuleID(plan.entry), nil,
+		)
 		if err != nil {
 			return err
 		}
@@ -384,11 +401,49 @@ func entryRelPath(rootDir, abs string) string {
 // the chunk file itself is written without a wrapper.
 func (b *emitter) linkChunk(entryID, chunkRel string, preserve []string) (string, error) {
 	// A chunk file carries no source map of its own, so the per-module maps are dropped here.
-	js, _, err := b.linkModules(linkContext{format: b.output.Format, chunk: chunkRel}, entryID, preserve)
+	js, _, err := b.linkModules(
+		linkContext{format: b.output.Format, chunk: chunkRel, internal: b.chunkModules(chunkRel)},
+		entryID, preserve,
+	)
 	if err != nil {
 		return "", err
 	}
 	return wrap.WrapFormat(js, string(FormatESM), ""), nil
+}
+
+// chunkModules lists the modules one chunk file contains.
+// A module the build assigned elsewhere reaches this chunk as an external import,
+// so parsing its body would be work no output of this file reflects.
+func (b *emitter) chunkModules(rel string) map[string]bool {
+	ids := make(map[string]bool, len(b.chunkPaths))
+	for id, at := range b.chunkPaths {
+		if at == rel {
+			ids[id] = true
+		}
+	}
+	return ids
+}
+
+// entryModules lists the modules one entry file contains: what the entry reaches,
+// except the modules the build put in a chunk.
+func (b *emitter) entryModules(entryID, chunk string, reached map[string]map[string]bool) map[string]bool {
+	set := reached[entryID]
+	ids := make(map[string]bool, len(set))
+	for id := range set {
+		if at, ok := b.chunkPaths[id]; !ok || at == chunk {
+			ids[id] = true
+		}
+	}
+	return ids
+}
+
+// graphPaths lists every loaded module as a path, which is what the display root is derived from.
+func (b *bundler) graphPaths() []string {
+	paths := make([]string, 0, b.units.Len())
+	for id := range b.units.Iterator() {
+		paths = append(paths, filepath.FromSlash(id))
+	}
+	return paths
 }
 
 // staticDeps maps each module to the modules it imports. The graph is resolved once per build,

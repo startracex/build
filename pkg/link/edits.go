@@ -34,7 +34,13 @@ func sanitizeEdits(edits []sourcemap.Edit) []sourcemap.Edit {
 }
 
 func applyEdits(src string, edits []sourcemap.Edit) string {
-	clean := sanitizeEdits(edits)
+	return applySanitized(src, sanitizeEdits(edits))
+}
+
+// applySanitized writes src with clean, which sanitizeEdits already sorted and pruned.
+// The caller that also needs the cleaned list for a source map passes it here
+// instead of paying for a second copy and sort inside applyEdits.
+func applySanitized(src string, clean []sourcemap.Edit) string {
 	if len(clean) == 0 {
 		return src
 	}

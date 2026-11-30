@@ -211,8 +211,9 @@ func ManifestPath(outDir, outFile string) string {
 
 func hashedRel(rel, digest string) string {
 	hash := digest
-	if len(hash) > 8 {
-		hash = hash[:8]
+	// The built-in name carries the same length [hash] expands to, so both spellings agree.
+	if len(hash) > output.DefaultHashLength {
+		hash = hash[:output.DefaultHashLength]
 	}
 	ext := modpath.Ext(rel)
 	stem := modpath.Stem(rel)

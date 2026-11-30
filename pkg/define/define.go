@@ -29,21 +29,36 @@ type rule struct {
 	wrap  bool
 }
 
-// ApplyDefineDrop rewrites src with define replacements, drop directives, and constant folding,
-// returning the new source and its stages in order. An error leaves src unchanged.
-func ApplyDefineDrop(src string, defines map[string]string, drop []string) (string, []Stage, error) {
+// Rewriter holds compiled define and drop rules.
+// Compiling validates every key, value, and directive with the parser,
+// which is the expensive half of a rewrite, so a build does it once and reuses the result for every module.
+// A Rewriter is read-only after construction and safe for concurrent use.
+type Rewriter struct {
+	rules        map[string]rule
+	dropConsole  bool
+	dropDebugger bool
+}
+
+// NewRewriter compiles defines and drop directives, rejecting the first invalid one.
+func NewRewriter(defines map[string]string, drop []string) (*Rewriter, error) {
 	rules, err := compile(defines)
 	if err != nil {
-		return src, nil, err
+		return nil, err
 	}
 	dropConsole, dropDebugger, err := compileDrop(drop)
 	if err != nil {
-		return src, nil, err
+		return nil, err
 	}
+	return &Rewriter{rules: rules, dropConsole: dropConsole, dropDebugger: dropDebugger}, nil
+}
+
+// Apply rewrites src with define replacements, drop directives, and constant folding,
+// returning the new source and its stages in order. An error leaves src unchanged.
+func (r *Rewriter) Apply(src string) (string, []Stage, error) {
 	var stages []Stage
 	cur := src
-	if len(rules) > 0 || dropConsole || dropDebugger {
-		if edits := rewrite(cur, rules, dropConsole, dropDebugger); len(edits) > 0 {
+	if len(r.rules) > 0 || r.dropConsole || r.dropDebugger {
+		if edits := rewrite(cur, r.rules, r.dropConsole, r.dropDebugger); len(edits) > 0 {
 			next, err := sourcemap.ApplyEdits(cur, edits)
 			if err != nil {
 				return src, nil, err
@@ -65,15 +80,6 @@ func ApplyDefineDrop(src string, defines map[string]string, drop []string) (stri
 		cur = next
 	}
 	return cur, stages, nil
-}
-
-// Validate reports the first invalid define key, value, or directive; a malformed value must fail before reaching output.
-func Validate(defines map[string]string, drop []string) error {
-	if _, err := compile(defines); err != nil {
-		return err
-	}
-	_, _, err := compileDrop(drop)
-	return err
 }
 
 func compile(defines map[string]string) (map[string]rule, error) {

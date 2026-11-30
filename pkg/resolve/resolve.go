@@ -311,9 +311,6 @@ func (r *Resolver) resolveSpec(importer, spec string, allowModuleField bool) (st
 			return id, false, nil
 		}
 	}
-	if err := unsupportedSpecifier(specPath); err != nil {
-		return "", false, err
-	}
 	if isExternalSpecifier(specPath) || r.isListedExternal(specPath) {
 		r.NoteExternal(specPath)
 		return "", true, nil
@@ -423,9 +420,6 @@ func (r *Resolver) lookupWithCompiler(importer, spec string) (string, bool, erro
 	}
 	if strings.HasSuffix(strings.ToLower(abs), ".d.ts") {
 		return "", false, fmt.Errorf("%q imported by %s resolved to declaration file %s", spec, importer, abs)
-	}
-	if err := unsupportedSpecifier(abs); err != nil {
-		return "", false, err
 	}
 	return abs, true, nil
 }
@@ -721,6 +715,4 @@ func (r *Resolver) findPackageMetaAt(dir, name string) (string, packageMeta, boo
 	return gotDir, meta, ok
 }
 
-func unsupportedSpecifier(spec string) error {
-	return nil
-}
+// applyAlias resolves a specifier against the Alias map, preferring the longest matching prefix.

@@ -89,7 +89,10 @@ func loadGraphWith(ctx context.Context, opts Options, outputs []OutputOptions, p
 		// A page anchors the layout: dist/index.html and dist/main.js, not dist/src/index.html.
 		rootDir = filepath.Dir(entries.pages[0].path)
 	}
-	if err := define.Validate(opts.Define, opts.Drop); err != nil {
+	// Compiling the rules is what validates them, and it is the expensive half of a rewrite,
+	// so the build does it once here and every module is rewritten with the same rewriter.
+	rewriter, err := define.NewRewriter(opts.Define, opts.Drop)
+	if err != nil {
 		return nil, nil, err
 	}
 	outMode, err := normalizeMode(opts.Mode)
@@ -134,6 +137,7 @@ func loadGraphWith(ctx context.Context, opts Options, outputs []OutputOptions, p
 		cache:        transpileCache,
 		pages:        entries.pages,
 		linkCache:    &link.Cache{},
+		redefine:     rewriter,
 		prev:         prev,
 	}
 	// Both graph views and the declaration emit are derived from the loaded units alone,
@@ -214,7 +218,7 @@ func (b *bundler) rewriteDefines() error {
 	return parallel(b.ctx, b.concurrency, len(ids), func(i int) error {
 		id := ids[i]
 		unit := b.unit(id)
-		rewritten, stages, err := define.ApplyDefineDrop(unit.code, b.opts.Define, b.opts.Drop)
+		rewritten, stages, err := b.redefine.Apply(unit.code)
 		if err != nil {
 			return err
 		}

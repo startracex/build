@@ -545,3 +545,30 @@ func TestDynamicImportWithOptions(t *testing.T) {
 		t.Fatalf("dynamic import result = %s\n%s", got, code)
 	}
 }
+
+// TestExportlessBundleStaysAModule guards an entry that exports nothing:
+// the emitted file still has to read as a module, and a body that only spells "import" or "export"
+// inside a string must not be mistaken for module syntax that already marks it.
+func TestExportlessBundleStaysAModule(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{"plain", `console.log("side effect");`},
+		{"import-in-string", `console.log("import value from \"x\"");`},
+		{"export-in-string", `console.log("export default 1");`},
+		{"import-in-comment", "// import value from \"x\"\nconsole.log(\"side effect\");"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code := linkTest(t, map[string]string{"index.js": tc.src}, "index.js", Options{})
+			if !strings.Contains(code, "export {};") {
+				t.Fatalf("exportless bundle is not marked as a module:\n%s", code)
+			}
+			got := runESMScript(t, code, `console.log(JSON.stringify(Object.keys(m)));`)
+			if !strings.Contains(got, "[]") {
+				t.Fatalf("bundle did not load as an empty module: %s\n%s", got, code)
+			}
+		})
+	}
+}

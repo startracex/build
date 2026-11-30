@@ -38,12 +38,41 @@ func (e *emitter) linkInput() map[string]link.Module {
 	return mods
 }
 
-// linkModules emits one file from the graph. lc carries the format and the chunk path,
-// so the caller chooses them per call instead of the emitter holding them between calls.
+// internalModules narrows a link input to the modules one file contains.
+// The entry and the preserved modules stay in the set even when the caller's list disagrees,
+// since the linker has to find the module it starts from and the ones a chunk exports.
+func internalModules(mods map[string]link.Module, internal map[string]bool, entryID string, preserve []string) map[string]link.Module {
+	view := make(map[string]link.Module, len(internal)+len(preserve)+1)
+	for id := range internal {
+		if mod, ok := mods[id]; ok {
+			view[id] = mod
+		}
+	}
+	if mod, ok := mods[entryID]; ok {
+		view[entryID] = mod
+	}
+	for _, id := range preserve {
+		if mod, ok := mods[id]; ok {
+			view[id] = mod
+		}
+	}
+	return view
+}
+
+// linkModules emits one file from the graph. lc carries the format, the chunk path, and the modules
+// this file holds, so the caller chooses them per call instead of the emitter holding them between calls.
 // The per-module maps come back with the text rather than landing on the emitter,
 // so two chunks can be linked at once.
 func (e *emitter) linkModules(lc linkContext, entryID string, preserve []string) (string, map[string]*sourcemap.Map, error) {
-	res, err := link.Link(e.linkInput(), entryID, link.Options{
+	mods := e.linkInput()
+	if lc.internal != nil {
+		mods = internalModules(mods, lc.internal, entryID, preserve)
+	}
+	rootDir := e.rootDir
+	if e.displayRoot != "" {
+		rootDir = e.displayRoot
+	}
+	res, err := link.Link(mods, entryID, link.Options{
 		Format:          string(lc.format),
 		LinkingChunk:    lc.chunk,
 		Chunks:          linkChunks{e},
@@ -51,7 +80,7 @@ func (e *emitter) linkModules(lc linkContext, entryID string, preserve []string)
 		Cache:           e.linkCache,
 		PreserveExports: preserve,
 		CWD:             e.cwd,
-		RootDir:         e.rootDir,
+		RootDir:         rootDir,
 		FS:              e.fs,
 		// An output without a map would discard it, so the linker skips building one.
 		SourceMap: e.output.sourceMap(e.compilerOpts),
