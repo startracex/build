@@ -116,7 +116,7 @@ func (n *namer) take(preferred string) string {
 }
 
 func parseLinkedModule(ctx *linkContext, id, src, path string) (*esModule, error) {
-	file := jsedit.ParseEmittedJS(src)
+	file := ctx.parse(id, src)
 	if err := compileropts.ErrorFromDiagnostics(id, src, file.Diagnostics()); err != nil {
 		return nil, err
 	}

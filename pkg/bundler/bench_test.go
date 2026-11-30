@@ -114,6 +114,28 @@ func BenchmarkGenerateSequential(b *testing.B) { benchmarkGenerate(b, 1) }
 // BenchmarkGenerateConcurrent measures the same build spread over workers.
 func BenchmarkGenerateConcurrent(b *testing.B) { benchmarkGenerate(b, 8) }
 
+// BenchmarkDualFormat measures one graph emitted as both ESM and CommonJS, as --format esm --format cjs does.
+// The second output links the same modules again, which is where a parse repeated per Link call shows up.
+func BenchmarkDualFormat(b *testing.B) {
+	dir := b.TempDir()
+	entry := writeModuleGraph(b, dir, 400)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, err := Generate(context.Background(), Options{
+			Mode:        ModeApp,
+			Concurrency: 8,
+			Entries:     []string{entry},
+			Outputs: []OutputOptions{
+				{OutFile: filepath.Join(dir, "out", "bundle.mjs"), Format: FormatESM},
+				{OutFile: filepath.Join(dir, "out", "bundle.cjs"), Format: FormatCJS},
+			},
+		}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func benchmarkGenerate(b *testing.B, workers int) {
 	dir := b.TempDir()
 	entry := writeModuleGraph(b, dir, 400)

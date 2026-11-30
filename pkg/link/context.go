@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/startracex/build/pkg/filepath"
+	"github.com/startracex/build/pkg/jsedit"
 	"github.com/startracex/build/pkg/treeshake"
+	"github.com/startracex/tsgo/pkg/ast"
 )
 
 type linkContext struct {
@@ -30,6 +32,15 @@ func (c *linkContext) chunkSpec(target string) string {
 		rel = "./" + rel
 	}
 	return rel
+}
+
+// parse returns the parse tree of one module, through the caller's cache when it supplied one.
+// Linking only reads a tree, so a tree built for an earlier Link call serves this one too.
+func (c *linkContext) parse(id, src string) *ast.SourceFile {
+	if c.opts.ParseCache != nil {
+		return c.opts.ParseCache.Parse(id, src)
+	}
+	return jsedit.ParseEmittedJS(src)
 }
 
 // cjsFormat reports whether the output is a script (CommonJS or its IIFE/UMD wrappers).

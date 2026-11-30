@@ -117,6 +117,12 @@ func loadGraphWith(ctx context.Context, opts Options, outputs []OutputOptions, p
 	transpileCache := newTranspileCache(opts.FS, cwd, opts.CacheDir)
 	compilerOpts := opts.compilerOptions()
 	workers := resolveConcurrency(opts.Concurrency)
+	// A rebuild keeps the trees the last build parsed; a first build starts empty.
+	// A tree is keyed by the module text, so a rewritten module parses once and replaces its old tree.
+	parseCache := &link.ParseCache{}
+	if prev != nil {
+		parseCache = prev.parseCache
+	}
 	b := &bundler{
 		ctx:          ctx,
 		opts:         opts,
@@ -137,6 +143,7 @@ func loadGraphWith(ctx context.Context, opts Options, outputs []OutputOptions, p
 		cache:        transpileCache,
 		pages:        entries.pages,
 		linkCache:    &link.Cache{},
+		parseCache:   parseCache,
 		redefine:     rewriter,
 		prev:         prev,
 	}

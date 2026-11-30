@@ -546,6 +546,43 @@ func TestDynamicImportWithOptions(t *testing.T) {
 	}
 }
 
+// TestParseCacheReusesTree guards the cache a second output or a rebuild reads:
+// the same text yields the same tree, changed text parses again,
+// and each Link call still gets its own declarations to fill in.
+func TestParseCacheReusesTree(t *testing.T) {
+	ctx := &linkContext{opts: Options{ParseCache: &ParseCache{}}}
+	const src = "export const a = 1;\n"
+	first, err := parseLinkedModule(ctx, "index.js", src, "index.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := parseLinkedModule(ctx, "index.js", src, "index.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.file != second.file {
+		t.Fatal("the same text parsed twice")
+	}
+	if first == second || first.locals["a"] == second.locals["a"] {
+		t.Fatal("two Link calls share mutable declarations")
+	}
+	// Linking writes its state into the locals, so one call must not see the other's.
+	second.locals["a"].final = "renamed"
+	if first.locals["a"].final != "" {
+		t.Fatalf("link state leaked between calls: %q", first.locals["a"].final)
+	}
+	third, err := parseLinkedModule(ctx, "index.js", "export const a = 2;\n", "index.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.file == first.file {
+		t.Fatal("changed text reused the old tree")
+	}
+	if out := linkTest(t, map[string]string{"index.js": src}, "index.js", Options{ParseCache: &ParseCache{}}); !strings.Contains(out, "export") {
+		t.Fatalf("link through the cache produced no exports:\n%s", out)
+	}
+}
+
 // TestExportlessBundleStaysAModule guards an entry that exports nothing:
 // the emitted file still has to read as a module, and a body that only spells "import" or "export"
 // inside a string must not be mistaken for module syntax that already marks it.

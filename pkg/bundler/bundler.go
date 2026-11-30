@@ -569,6 +569,9 @@ type bundler struct {
 	// linkCache reuses the file-system lookups linking makes,
 	// which a split build would otherwise repeat for every file it links from the graph.
 	linkCache *link.Cache
+	// parseCache reuses the parse tree of every module,
+	// so a second output format or a rebuild does not parse the graph again.
+	parseCache *link.ParseCache
 	// graph and types are evaluated on first use and read-only afterwards.
 	graph graphCache
 	types func() declared

@@ -6,8 +6,10 @@ import (
 	"sync"
 
 	"github.com/startracex/build/pkg/filepath"
+	"github.com/startracex/build/pkg/jsedit"
 	"github.com/startracex/build/pkg/sourcemap"
 	"github.com/startracex/build/pkg/treeshake"
+	"github.com/startracex/tsgo/pkg/ast"
 	"github.com/startracex/tsgo/pkg/vfs"
 )
 
@@ -39,6 +41,44 @@ type Cache struct {
 	sideEffects sync.Map // directory -> treeshake.SideEffectsField
 }
 
+// ParseCache keeps one parse tree per module, keyed by the text it was parsed from.
+// Linking builds its declarations from a tree and never changes one,
+// so a graph linked again — a second output format, or a rebuild after a change elsewhere —
+// reads the tree it already has instead of parsing every module again.
+// An entry is replaced when a module's text changes, so the cache holds at most one tree per id.
+// It is safe for concurrent use, and the zero value is ready to use.
+type ParseCache struct {
+	mu   sync.Mutex
+	tree map[string]parseEntry
+}
+
+type parseEntry struct {
+	src  string
+	file *ast.SourceFile
+}
+
+// Parse returns the tree for the text of one module, building it on a miss.
+func (c *ParseCache) Parse(id, src string) *ast.SourceFile {
+	if c == nil {
+		return jsedit.ParseEmittedJS(src)
+	}
+	c.mu.Lock()
+	if entry, ok := c.tree[id]; ok && entry.src == src {
+		c.mu.Unlock()
+		return entry.file
+	}
+	c.mu.Unlock()
+	// The parse runs outside the lock; two callers racing on one id both parse and either tree serves.
+	file := jsedit.ParseEmittedJS(src)
+	c.mu.Lock()
+	if c.tree == nil {
+		c.tree = make(map[string]parseEntry)
+	}
+	c.tree[id] = parseEntry{src: src, file: file}
+	c.mu.Unlock()
+	return file
+}
+
 // sideEffectsFree reports whether a module can be dropped from a side-effect-only import.
 // Files in one directory share the lookup, since the walk starts there;
 // the answer itself is per file, because a "sideEffects" array names individual paths.
@@ -61,6 +101,8 @@ type Options struct {
 	Resolver     Resolver
 	// Cache reuses the file-system lookups of a graph across Link calls; nil repeats them.
 	Cache *Cache
+	// ParseCache reuses the parse tree of each module across Link calls; nil parses every call.
+	ParseCache *ParseCache
 	// PreserveExports lists module ids whose public exports stay live even off-entry (used for shared chunks).
 	PreserveExports []string
 	// CWD resolves relative display paths; empty falls back to the deepest common directory of the linked modules.
