@@ -1,8 +1,6 @@
 package bundler
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"slices"
 	"sort"
 	"strings"
@@ -290,7 +288,7 @@ func (b *emitter) linkEntries(plans []entryPlan) ([]entryFile, error) {
 		out[i].out = b.entryOutputPath(plan.rel, emitFmt, js)
 		if b.output.sourceMap(b.compilerOpts) {
 			mapName := filepath.Base(out[i].out) + ".map"
-			js = strings.TrimRight(js, "\n") + "\n//# sourceMappingURL=" + mapName + "\n"
+			js = jsedit.AppendSourceMappingURL(js, mapName)
 			mapData := b.composeAppSourceMap(linked, filepath.Base(out[i].out), linkedMaps)
 			if emitFmt == FormatIIFE || emitFmt == FormatUMD {
 				if n := sourcemap.LinesBeforeSourceComment(js); n > 0 {
@@ -525,8 +523,7 @@ func keysOf(m map[string]bool) []string {
 }
 
 func shortHash(parts []string) string {
-	h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return hex.EncodeToString(h[:])[:8]
+	return output.ContentHash(strings.Join(parts, "\x00"))[:output.DefaultHashLength]
 }
 
 func (b *emitter) manualChunkName(moduleID string) string {

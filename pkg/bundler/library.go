@@ -1,7 +1,6 @@
 package bundler
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/startracex/build/pkg/modpath"
 	"github.com/startracex/build/pkg/output"
 	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/build/pkg/wrap"
 	"github.com/startracex/tsgo/pkg/core"
 )
 
@@ -81,9 +81,9 @@ func (b *emitter) emitLibrary(entry string) (*Result, error) {
 			return nil, err
 		}
 		wrapLines := 0
-		if b.output.Format == FormatESM && isCommonJSSource(js) {
-			js = wrapCommonJSForESM(js)
-			wrapLines = cjsWrapLines
+		if b.output.Format == FormatESM && wrap.IsCommonJS(js) {
+			js = wrap.CommonJSForESM(js)
+			wrapLines = wrap.CommonJSWrapLines
 		}
 		jsPath := b.outputPaths[id]
 		// mapDir holds emitted .map files; tsc writes sources relative to it, so src + build yields "../src/index.ts".
@@ -94,7 +94,7 @@ func (b *emitter) emitLibrary(entry string) (*Result, error) {
 		mapName := filepath.Base(jsPath) + ".map"
 		hasMap := b.output.sourceMap(b.compilerOpts) && (!unit.jsMap.IsZero() || unit.verbatim)
 		if hasMap {
-			js = strings.TrimRight(js, "\n") + "\n//# sourceMappingURL=" + mapName + "\n"
+			js = jsedit.AppendSourceMappingURL(js, mapName)
 		}
 		files = append(files, Output{Path: jsPath, Data: js})
 		b.sources[filepath.ToSlash(abs)] = jsPath
@@ -122,7 +122,7 @@ func (b *emitter) emitLibrary(entry string) (*Result, error) {
 			dtsPath := modpath.ReplaceExt(jsPath, ".d.ts")
 			mapName := filepath.Base(dtsPath) + ".map"
 			if b.output.declarationMap(b.compilerOpts) && !decl.tsMap.IsZero() {
-				dts = strings.TrimRight(jsedit.StripSourceMappingComment(dts), "\n") + "\n//# sourceMappingURL=" + mapName + "\n"
+				dts = jsedit.ReplaceSourceMappingURL(dts, mapName)
 			}
 			files = append(files, Output{Path: dtsPath, Data: dts})
 			if b.output.declarationMap(b.compilerOpts) && !decl.tsMap.IsZero() {
@@ -141,25 +141,6 @@ func (b *emitter) emitLibrary(entry string) (*Result, error) {
 		}
 	}
 	return &Result{Files: files, entry: entryJS}, nil
-}
-
-var esmStatement = regexp.MustCompile(`(?m)^\s*(?:import\s|export\s|export\s*\{)`)
-
-func isCommonJSSource(code string) bool {
-	if esmStatement.MatchString(code) {
-		return false
-	}
-	return strings.Contains(code, "module.exports") || strings.Contains(code, "exports.")
-}
-
-// cjsWrapLines counts wrapper lines added before the module body so its source map stays aligned.
-const cjsWrapLines = 2
-
-func wrapCommonJSForESM(code string) string {
-	return "const __cjs_module = { exports: {} };\n" +
-		"(function (module, exports) {\n" + code + "\n})(__cjs_module, __cjs_module.exports);\n" +
-		"const __cjs_default = __cjs_module.exports;\n" +
-		"export default __cjs_default;\n"
 }
 
 // libraryOutputRel returns an output path that cannot escape OutDir;

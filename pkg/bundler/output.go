@@ -80,6 +80,33 @@ func outputRootOf(out OutputOptions) string {
 	return ""
 }
 
+// minifyShape is the part of an output that decides the text a stage sees.
+// Where the files land is left out, since two targets that differ only by directory emit the same text.
+type minifyShape struct {
+	format         Format
+	name           string
+	nameTemplate   string
+	entryFileNames string
+	chunkFileNames string
+	assetFileNames string
+	publicPath     string
+	depsDir        string
+}
+
+// textShape returns the options that decide the bytes an output writes.
+func (o OutputOptions) textShape() minifyShape {
+	return minifyShape{
+		format:         o.Format,
+		name:           o.Name,
+		nameTemplate:   o.NameTemplate,
+		entryFileNames: o.EntryFileNames,
+		chunkFileNames: o.ChunkFileNames,
+		assetFileNames: o.AssetFileNames,
+		publicPath:     o.PublicPath,
+		depsDir:        o.DepsDir,
+	}
+}
+
 // contentShape is what decides the bytes one output writes; where they land is left out,
 // since two outputs of one shape differ only by the directory their files go to.
 // A split output lays its files out differently from a single-file one, so the layout is part of it.
@@ -105,16 +132,7 @@ func (o OutputOptions) contentShape(compilerOpts *core.CompilerOptions) (content
 		base = filepath.Base(o.OutFile)
 	}
 	return contentShape{
-		minifyShape: minifyShape{
-			format:         o.Format,
-			name:           o.Name,
-			nameTemplate:   o.NameTemplate,
-			entryFileNames: o.EntryFileNames,
-			chunkFileNames: o.ChunkFileNames,
-			assetFileNames: o.AssetFileNames,
-			publicPath:     o.PublicPath,
-			depsDir:        o.DepsDir,
-		},
+		minifyShape:    o.textShape(),
 		split:          o.OutDir != "",
 		outFileBase:    base,
 		sourceMap:      o.sourceMap(compilerOpts),

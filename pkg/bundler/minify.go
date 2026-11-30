@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/startracex/build/pkg/css"
+	"github.com/startracex/build/pkg/jsedit"
 	"github.com/startracex/build/pkg/minify"
 	"github.com/startracex/build/pkg/modpath"
 	"github.com/startracex/build/pkg/sourcemap"
@@ -23,34 +24,12 @@ type minifiedFile struct {
 	entry bool
 }
 
-// minifyShape is the part of an output that decides the text minify sees.
-// Where the files land is left out, since two targets that differ only by directory emit the same text.
-type minifyShape struct {
-	format         Format
-	name           string
-	nameTemplate   string
-	entryFileNames string
-	chunkFileNames string
-	assetFileNames string
-	publicPath     string
-	depsDir        string
-}
-
 // shareMinifyOutputs reports whether two outputs could emit the same JavaScript.
 // Without such a pair nothing can hit the cache, so the stage skips it rather than hashing every file.
 func shareMinifyOutputs(outputs []OutputOptions) bool {
 	seen := make(map[minifyShape]struct{}, len(outputs))
 	for _, out := range outputs {
-		shape := minifyShape{
-			format:         out.Format,
-			name:           out.Name,
-			nameTemplate:   out.NameTemplate,
-			entryFileNames: out.EntryFileNames,
-			chunkFileNames: out.ChunkFileNames,
-			assetFileNames: out.AssetFileNames,
-			publicPath:     out.PublicPath,
-			depsDir:        out.DepsDir,
-		}
+		shape := out.textShape()
 		if _, ok := seen[shape]; ok {
 			return true
 		}
@@ -92,7 +71,7 @@ func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}
 		if !modpath.IsJavaScriptOutput(file.Path) {
 			return nil
 		}
-		code, trailer := splitSourceMappingURL(file.Data)
+		code, trailer := jsedit.SplitSourceMappingComment(file.Data)
 		// An IIFE declares its global name as a top-level var; renaming it would break consumers.
 		// The wrapped body is function scoped and still mangled.
 		_, mt := mangleTopLevel[file.Path]
@@ -139,19 +118,4 @@ func (b *bundler) minifyFiles(result *Result, mangleTopLevel map[string]struct{}
 		}
 	}
 	return nil
-}
-
-// splitSourceMappingURL separates a trailing sourceMappingURL comment,
-// which the minifier would drop as trivia, so it can be restored after shrinking.
-func splitSourceMappingURL(code string) (body, trailer string) {
-	const marker = "//# sourceMappingURL="
-	index := strings.LastIndex(code, marker)
-	if index < 0 {
-		return code, ""
-	}
-	end := strings.IndexByte(code[index:], '\n')
-	if end < 0 {
-		return code[:index], code[index:]
-	}
-	return code[:index], code[index : index+end]
 }

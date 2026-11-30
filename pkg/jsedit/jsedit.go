@@ -46,6 +46,31 @@ func StripSourceMappingComment(src string) string {
 	return b.String()
 }
 
+// SplitSourceMappingComment separates a trailing sourceMappingURL comment from the code before it,
+// so a tool that drops comments can put the comment back unchanged.
+func SplitSourceMappingComment(code string) (body, comment string) {
+	const marker = "//# sourceMappingURL="
+	index := strings.LastIndex(code, marker)
+	if index < 0 {
+		return code, ""
+	}
+	end := strings.IndexByte(code[index:], '\n')
+	if end < 0 {
+		return code[:index], code[index:]
+	}
+	return code[:index], code[index : index+end]
+}
+
+// AppendSourceMappingURL puts a //# sourceMappingURL comment naming url after code.
+func AppendSourceMappingURL(code, url string) string {
+	return strings.TrimRight(code, "\n") + "\n//# sourceMappingURL=" + url + "\n"
+}
+
+// ReplaceSourceMappingURL drops an existing sourceMappingURL comment and appends one naming url.
+func ReplaceSourceMappingURL(code, url string) string {
+	return AppendSourceMappingURL(StripSourceMappingComment(code), url)
+}
+
 // cutLine returns the end of the first line (excluding its terminator) and the start of the next.
 func cutLine(src string, exotic bool) (lineEnd, next int) {
 	lf := strings.IndexByte(src, '\n')

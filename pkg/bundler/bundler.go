@@ -3,14 +3,13 @@ package bundler
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/startracex/build/pkg/jsedit"
 	"github.com/startracex/build/pkg/link"
 	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/build/pkg/output"
 	"github.com/startracex/build/pkg/plugin"
 	"github.com/startracex/build/pkg/resolve"
 	"github.com/startracex/build/pkg/sourcemap"
@@ -457,14 +457,7 @@ func (result *Result) nativePaths() {
 }
 
 func genCacheKey(s ...string) string {
-	h := sha256.New()
-	for i, v := range s {
-		if i > 0 {
-			h.Write([]byte{0})
-		}
-		h.Write([]byte(v))
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	return output.ContentHash(strings.Join(s, "\x00"))
 }
 
 // unit is one loaded module or asset.
@@ -487,6 +480,40 @@ type unit struct {
 	json      bool
 	// verbatim marks a module whose emit only reformatted the source, keeping its text and identity map.
 	verbatim bool
+}
+
+// unit returns a loaded module, or nil when it is absent.
+func (b *bundler) unit(id string) *unit {
+	u, _ := b.units.Get(id)
+	return u
+}
+
+// assetUnit returns a loaded asset, or nil when it is absent.
+func (b *bundler) assetUnit(id string) *asset.Unit {
+	au, _ := b.assets.Get(id)
+	return au
+}
+
+// assetText returns the text of a URL asset,
+// which the build shares between every output and page that writes the file.
+// It is empty for a stylesheet, which is rewritten, and for a raw import,
+// which is inlined into the module.
+func (b *bundler) assetText(id string) string {
+	u, _ := b.units.Get(id)
+	if u == nil {
+		return ""
+	}
+	return u.assetData
+}
+
+// unitIDs lists the loaded module ids in sorted order.
+func (b *bundler) unitIDs() []string {
+	ids := make([]string, 0, b.units.Len())
+	for id := range b.units.Iterator() {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // graphCache memoizes the resolved dependency graph.
@@ -1218,10 +1245,15 @@ func parseSource(path, src string) (*ast.SourceFile, error) {
 	if !ok {
 		return nil, fmt.Errorf("invalid path %s", path)
 	}
+	return parseRooted(rooted, src, core.EnsureScriptKindFromFileName(rooted)), nil
+}
+
+// parseRooted parses src as the file rooted names, with the script kind the caller asks for.
+func parseRooted(rooted tspath.RootedFilePath, src string, kind core.ScriptKind) *ast.SourceFile {
 	return parser.ParseSourceFile(ast.SourceFileParseOptions{
 		FileName: rooted,
 		PathKey:  tspath.CaseSensitive.PathKey(tspath.RootedPath(rooted)),
-	}, src, core.EnsureScriptKindFromFileName(rooted)), nil
+	}, src, kind)
 }
 
 func (o Options) absRoots(cwd string) ([]string, error) {

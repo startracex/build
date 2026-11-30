@@ -2,6 +2,7 @@ package wrap
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/startracex/build/pkg/jsedit"
@@ -36,6 +37,29 @@ func BodyIndentCols(format string) int {
 	default:
 		return 0
 	}
+}
+
+var esmStatement = regexp.MustCompile(`(?m)^\s*(?:import\s|export\s|export\s*\{)`)
+
+// IsCommonJS reports whether code looks like a CommonJS module rather than an ES module.
+func IsCommonJS(code string) bool {
+	if esmStatement.MatchString(code) {
+		return false
+	}
+	return strings.Contains(code, "module.exports") || strings.Contains(code, "exports.")
+}
+
+// CommonJSWrapLines counts the lines CommonJSForESM adds before the module body,
+// so a source map stays aligned.
+const CommonJSWrapLines = 2
+
+// CommonJSForESM wraps a CommonJS body so the emitted module keeps working as an ES module:
+// the body runs with its own module and exports, whose result becomes the default export.
+func CommonJSForESM(code string) string {
+	return "const __cjs_module = { exports: {} };\n" +
+		"(function (module, exports) {\n" + code + "\n})(__cjs_module, __cjs_module.exports);\n" +
+		"const __cjs_default = __cjs_module.exports;\n" +
+		"export default __cjs_default;\n"
 }
 
 func wrapIIFE(js string, globalName string) string {

@@ -8,6 +8,7 @@ import (
 	"github.com/startracex/build/pkg/asset"
 	"github.com/startracex/build/pkg/css"
 	"github.com/startracex/build/pkg/filepath"
+	"github.com/startracex/build/pkg/htmlscan"
 	"github.com/startracex/build/pkg/modpath"
 	"github.com/startracex/build/pkg/output"
 	"github.com/startracex/build/pkg/sourcemap"
@@ -154,13 +155,13 @@ func parseHTMLPage(fs vfs.FS, pagePath string) (*htmlPage, error) {
 	page := &htmlPage{path: pagePath, src: string(data)}
 	dir := filepath.Dir(pagePath)
 	inline := 0
-	scan := newHTMLScanner(page.src)
+	scan := htmlscan.New(page.src)
 	for {
-		tag, ok := scan.next()
+		tag, ok := scan.Next()
 		if !ok {
 			break
 		}
-		switch tag.name {
+		switch tag.Name {
 		case "script":
 			ref, err := scriptRef(fs, pagePath, dir, tag, &inline)
 			if err != nil {
@@ -172,20 +173,20 @@ func parseHTMLPage(fs vfs.FS, pagePath string) (*htmlPage, error) {
 		case "link":
 			page.refs = append(page.refs, linkRefs(dir, tag)...)
 		case "style":
-			if styleIsCSS(tag) && strings.TrimSpace(tag.text) != "" {
-				page.styles = append(page.styles, htmlStyle{body: tag.body, text: tag.text})
+			if styleIsCSS(tag) && strings.TrimSpace(tag.Text) != "" {
+				page.styles = append(page.styles, htmlStyle{body: htmlRange{start: tag.Body.Start, end: tag.Body.End}, text: tag.Text})
 			}
 		default:
 			page.refs = append(page.refs, assetRefs(dir, tag)...)
 		}
 	}
-	page.headEnd = scan.headEnd
+	page.headEnd = scan.HeadEnd
 	return page, nil
 }
 
 // styleIsCSS reports whether a <style> tag holds plain CSS rather than a preprocessor block.
-func styleIsCSS(tag htmlTag) bool {
-	switch strings.ToLower(strings.TrimSpace(tag.attrValue("type"))) {
+func styleIsCSS(tag htmlscan.Tag) bool {
+	switch strings.ToLower(strings.TrimSpace(tag.AttrValue("type"))) {
 	case "", "text/css":
 		return true
 	}
@@ -194,52 +195,52 @@ func styleIsCSS(tag htmlTag) bool {
 
 // scriptRef reports the module a script tag loads, or nil when the tag is not JavaScript the build owns.
 // An inline module becomes a virtual file beside the page so it bundles like any other entry.
-func scriptRef(fs vfs.FS, pagePath, dir string, tag htmlTag, inline *int) (*htmlRef, error) {
+func scriptRef(fs vfs.FS, pagePath, dir string, tag htmlscan.Tag, inline *int) (*htmlRef, error) {
 	js, module := scriptKind(tag)
 	if !js {
 		return nil, nil
 	}
-	if src, ok := tag.attr("src"); ok && src.value != "" {
-		if externalReference(src.value) {
+	if src, ok := tag.Attr("src"); ok && src.Value != "" {
+		if css.Remote(src.Value) {
 			return nil, nil
 		}
-		abs := htmlSourcePath(dir, src.value)
+		abs := htmlSourcePath(dir, src.Value)
 		if !asset.IsSource(abs) {
-			return nil, fmt.Errorf("%s: <script src=%q> is not a module the build can read", pagePath, src.value)
+			return nil, fmt.Errorf("%s: <script src=%q> is not a module the build can read", pagePath, src.Value)
 		}
 		return &htmlRef{
-			kind: refScript, attr: "src", value: src.value, abs: abs,
-			id: modpath.ModuleID(abs), start: src.start, end: src.end,
+			kind: refScript, attr: "src", value: src.Value, abs: abs,
+			id: modpath.ModuleID(abs), start: src.Start, end: src.End,
 		}, nil
 	}
 	if !module {
 		// A classic inline script runs in the page's global scope, which bundling would change.
 		return nil, nil
 	}
-	if strings.TrimSpace(tag.text) == "" {
+	if strings.TrimSpace(tag.Text) == "" {
 		return nil, nil
 	}
 	path := inlineScriptPath(fs, pagePath, *inline)
 	*inline = *inline + 1
 	return &htmlRef{
-		kind: refInline, id: modpath.ModuleID(path), text: tag.text,
-		insertAt: tag.end - 1, body: tag.body,
+		kind: refInline, id: modpath.ModuleID(path), text: tag.Text,
+		insertAt: tag.End - 1, body: htmlRange{start: tag.Body.Start, end: tag.Body.End},
 	}, nil
 }
 
 // linkRefs reports the URL a link tag loads: a stylesheet is copied, anything else is an asset.
-func linkRefs(dir string, tag htmlTag) []htmlRef {
-	href, ok := tag.attr("href")
-	if !ok || href.value == "" || externalReference(href.value) {
+func linkRefs(dir string, tag htmlscan.Tag) []htmlRef {
+	href, ok := tag.Attr("href")
+	if !ok || href.Value == "" || css.Remote(href.Value) {
 		return nil
 	}
 	kind := refAsset
-	if rel, _ := tag.attr("rel"); strings.Contains(strings.ToLower(rel.value), "stylesheet") {
+	if rel, _ := tag.Attr("rel"); strings.Contains(strings.ToLower(rel.Value), "stylesheet") {
 		kind = refStyle
 	}
 	return []htmlRef{{
-		kind: kind, attr: "href", value: href.value, abs: htmlSourcePath(dir, href.value),
-		start: href.start, end: href.end,
+		kind: kind, attr: "href", value: href.Value, abs: htmlSourcePath(dir, href.Value),
+		start: href.Start, end: href.End,
 	}}
 }
 
@@ -254,20 +255,20 @@ var assetAttrs = map[string][]string{
 }
 
 // assetRefs reports the local URLs in a tag that the build copies to the output.
-func assetRefs(dir string, tag htmlTag) []htmlRef {
+func assetRefs(dir string, tag htmlscan.Tag) []htmlRef {
 	var refs []htmlRef
-	for _, name := range assetAttrs[tag.name] {
-		attr, ok := tag.attr(name)
-		if !ok || attr.value == "" || externalReference(attr.value) {
+	for _, name := range assetAttrs[tag.Name] {
+		attr, ok := tag.Attr(name)
+		if !ok || attr.Value == "" || css.Remote(attr.Value) {
 			continue
 		}
-		ref := htmlRef{attr: name, value: attr.value, start: attr.start, end: attr.end}
+		ref := htmlRef{attr: name, value: attr.Value, start: attr.Start, end: attr.End}
 		if name == "srcset" {
 			ref.kind = refSrcset
-			ref.items = parseSrcset(dir, attr.value)
+			ref.items = parseSrcset(dir, attr.Value)
 		} else {
 			ref.kind = refAsset
-			ref.abs = htmlSourcePath(dir, attr.value)
+			ref.abs = htmlSourcePath(dir, attr.Value)
 		}
 		refs = append(refs, ref)
 	}
@@ -283,7 +284,7 @@ func parseSrcset(dir, value string) []srcsetItem {
 			continue
 		}
 		item := srcsetItem{url: fields[0], desc: strings.Join(fields[1:], " ")}
-		if !externalReference(item.url) {
+		if !css.Remote(item.url) {
 			item.abs = htmlSourcePath(dir, item.url)
 		}
 		items = append(items, item)
@@ -292,8 +293,8 @@ func parseSrcset(dir, value string) []srcsetItem {
 }
 
 // scriptKind reports whether a script tag is JavaScript and whether it runs as a module.
-func scriptKind(tag htmlTag) (js, module bool) {
-	switch strings.ToLower(strings.TrimSpace(tag.attrValue("type"))) {
+func scriptKind(tag htmlscan.Tag) (js, module bool) {
+	switch strings.ToLower(strings.TrimSpace(tag.AttrValue("type"))) {
 	case "":
 		return true, false
 	case "module":
@@ -327,18 +328,6 @@ func htmlSourcePath(dir, ref string) string {
 		ref = ref[:i]
 	}
 	return filepath.Clean(filepath.Join(dir, filepath.FromSlash(ref)))
-}
-
-// externalReference reports a URL the build must not touch: a fragment, another origin, a data URL, or a public path.
-func externalReference(ref string) bool {
-	if ref == "" || strings.HasPrefix(ref, "#") || strings.HasPrefix(ref, "/") {
-		return true
-	}
-	// A scheme such as data:, mailto:, or https: means the build does not own the target.
-	if i := strings.IndexByte(ref, ':'); i > 0 && !strings.ContainsAny(ref[:i], "/\\") {
-		return true
-	}
-	return false
 }
 
 // emitPages renders every page into the file set, once the modules its tags load have an output path.

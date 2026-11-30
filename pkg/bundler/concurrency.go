@@ -3,9 +3,6 @@ package bundler
 import (
 	"context"
 	"runtime"
-	"sort"
-
-	"github.com/startracex/build/pkg/asset"
 
 	"github.com/startracex/wangpkg/pkg/concurrent"
 	"golang.org/x/sync/semaphore"
@@ -67,38 +64,4 @@ func ctxErr(ctx context.Context) error {
 		return nil
 	}
 	return ctx.Err()
-}
-
-// unit returns a loaded module, or nil when it is absent.
-func (b *bundler) unit(id string) *unit {
-	u, _ := b.units.Get(id)
-	return u
-}
-
-// assetUnit returns a loaded asset, or nil when it is absent.
-func (b *bundler) assetUnit(id string) *asset.Unit {
-	au, _ := b.assets.Get(id)
-	return au
-}
-
-// assetText returns the text of a URL asset,
-// which the build shares between every output and page that writes the file.
-// It is empty for a stylesheet, which is rewritten, and for a raw import,
-// which is inlined into the module.
-func (b *bundler) assetText(id string) string {
-	u, _ := b.units.Get(id)
-	if u == nil {
-		return ""
-	}
-	return u.assetData
-}
-
-// unitIDs lists the loaded module ids in sorted order.
-func (b *bundler) unitIDs() []string {
-	ids := make([]string, 0, b.units.Len())
-	for id := range b.units.Iterator() {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
 }
