@@ -546,6 +546,61 @@ func TestDynamicImportWithOptions(t *testing.T) {
 	}
 }
 
+// TestStarExportGraph guards the visited set that stops re-export walks:
+// a star cycle has to end instead of looping, and a diamond has to keep the shared export
+// that a second path reaches after the first path unwound.
+func TestStarExportGraph(t *testing.T) {
+	cases := []struct {
+		name string
+		mods map[string]string
+		want []string
+	}{
+		{
+			name: "cycle",
+			mods: map[string]string{
+				"index.js": `export * from "./a.js";
+export const own = 1;
+`,
+				"a.js": `export * from "./b.js";
+export const fromA = "a";
+`,
+				"b.js": `export * from "./a.js";
+export const fromB = "b";
+`,
+			},
+			want: []string{`"own":1`, `"fromA":"a"`, `"fromB":"b"`},
+		},
+		{
+			name: "diamond",
+			mods: map[string]string{
+				"index.js": `export * from "./a.js";
+export * from "./b.js";
+`,
+				"a.js": `export * from "./shared.js";
+export const fromA = "a";
+`,
+				"b.js": `export * from "./shared.js";
+export const fromB = "b";
+`,
+				"shared.js": `export const shared = "s";
+`,
+			},
+			want: []string{`"fromA":"a"`, `"fromB":"b"`, `"shared":"s"`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code := linkTest(t, tc.mods, "index.js", Options{})
+			got := runESMImports(t, code)
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Fatalf("missing %s in %s\n%s", want, got, code)
+				}
+			}
+		})
+	}
+}
+
 // TestParseCacheReusesTree guards the cache a second output or a rebuild reads:
 // the same text yields the same tree, changed text parses again,
 // and each Link call still gets its own declarations to fill in.

@@ -49,6 +49,17 @@ type esModule struct {
 
 type extKey struct{ spec, name string }
 
+// cycleKey names one export a walk has already entered.
+// A module pointer and a name compare without building the id-prefixed string a key used to hash,
+// and module ids are long paths, so this is the cheapest way to break an export cycle.
+type cycleKey struct {
+	mod  *esModule
+	name string
+}
+
+// newCycleSet starts an export walk with an empty cycle stack.
+func newCycleSet() map[cycleKey]bool { return map[cycleKey]bool{} }
+
 type esLocal struct {
 	cjsInit *ast.Node
 	// Property-level tree shaking: when escapes is false, only props keys are live on an object-literal initializer.
@@ -504,24 +515,25 @@ func markLive(mods map[string]*esModule, entry *esModule) error {
 	if err := entry.instantiate(mods); err != nil {
 		return err
 	}
-	names, err := entry.publicNames(mods, map[string]bool{})
+	names, err := entry.publicNames(mods, newCycleSet())
 	if err != nil {
 		return err
 	}
 	for _, name := range names {
-		if err := markExport(mods, entry, name, map[string]bool{}); err != nil {
+		if err := markExport(mods, entry, name, newCycleSet()); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (m *esModule) publicNames(mods map[string]*esModule, stack map[string]bool) ([]string, error) {
-	if stack[m.id] {
+func (m *esModule) publicNames(mods map[string]*esModule, stack map[cycleKey]bool) ([]string, error) {
+	key := cycleKey{mod: m}
+	if stack[key] {
 		return nil, nil
 	}
-	stack[m.id] = true
-	defer delete(stack, m.id)
+	stack[key] = true
+	defer delete(stack, key)
 	seen := map[string]struct{}{}
 	var names []string
 	add := func(name string) {
@@ -557,22 +569,22 @@ func (m *esModule) publicNames(mods map[string]*esModule, stack map[string]bool)
 	return names, nil
 }
 
-func markExport(mods map[string]*esModule, m *esModule, name string, stack map[string]bool) error {
+func markExport(mods map[string]*esModule, m *esModule, name string, stack map[cycleKey]bool) error {
 	return markExportProps(mods, m, name, nil, true, stack)
 }
 
-func markExportProps(mods map[string]*esModule, m *esModule, name string, props map[string]bool, escapes bool, stack map[string]bool) error {
-	key := m.id + "\x00" + name
+func markExportProps(mods map[string]*esModule, m *esModule, name string, props map[string]bool, escapes bool, stack map[cycleKey]bool) error {
+	key := cycleKey{mod: m, name: name}
 	if stack[key] {
 		// Still merge newly discovered property uses onto the local.
-		target, ok, err := m.resolveExport(mods, name, map[string]bool{})
+		target, ok, err := m.resolveExport(mods, name, newCycleSet())
 		if err != nil || !ok || target.mod == nil || target.local == "" {
 			return err
 		}
 		return markLocalProps(mods, target.mod, target.local, props, escapes)
 	}
 	stack[key] = true
-	target, ok, err := m.resolveExport(mods, name, map[string]bool{})
+	target, ok, err := m.resolveExport(mods, name, newCycleSet())
 	if err != nil || !ok {
 		return err
 	}
@@ -665,7 +677,7 @@ func markLocalProps(mods map[string]*esModule, m *esModule, name string, props m
 			return nil
 		}
 		m.need(dep.id)
-		names, err := dep.publicNames(mods, map[string]bool{})
+		names, err := dep.publicNames(mods, newCycleSet())
 		if err != nil {
 			return err
 		}
@@ -673,7 +685,7 @@ func markLocalProps(mods map[string]*esModule, m *esModule, name string, props m
 			if !loc.escapes && len(loc.props) > 0 && !loc.props[n] {
 				continue
 			}
-			if err := markExport(mods, dep, n, map[string]bool{}); err != nil {
+			if err := markExport(mods, dep, n, newCycleSet()); err != nil {
 				return err
 			}
 		}
@@ -810,12 +822,12 @@ func (m *esModule) applyRef(mods map[string]*esModule, r ref) error {
 		if dep == nil {
 			return nil
 		}
-		names, err := dep.publicNames(mods, map[string]bool{})
+		names, err := dep.publicNames(mods, newCycleSet())
 		if err != nil {
 			return err
 		}
 		for _, name := range names {
-			if err := markExport(mods, dep, name, map[string]bool{}); err != nil {
+			if err := markExport(mods, dep, name, newCycleSet()); err != nil {
 				return err
 			}
 		}
@@ -823,7 +835,7 @@ func (m *esModule) applyRef(mods map[string]*esModule, r ref) error {
 	return nil
 }
 
-func (m *esModule) resolveExport(mods map[string]*esModule, name string, stack map[string]bool) (expTarget, bool, error) {
+func (m *esModule) resolveExport(mods map[string]*esModule, name string, stack map[cycleKey]bool) (expTarget, bool, error) {
 	// A name resolves to one binding for the whole link, so a repeat answer costs no walk.
 	// Only successes are kept: a name a cycle cut short may still resolve through another path.
 	if target, ok := m.resolved[name]; ok {
@@ -840,8 +852,8 @@ func (m *esModule) resolveExport(mods map[string]*esModule, name string, stack m
 }
 
 // resolveExportUncached walks the export tables of one module, following re-exports and star exports.
-func (m *esModule) resolveExportUncached(mods map[string]*esModule, name string, stack map[string]bool) (expTarget, bool, error) {
-	key := m.id + "\x00" + name
+func (m *esModule) resolveExportUncached(mods map[string]*esModule, name string, stack map[cycleKey]bool) (expTarget, bool, error) {
+	key := cycleKey{mod: m, name: name}
 	if stack[key] {
 		return expTarget{}, false, nil
 	}
@@ -1199,7 +1211,7 @@ func (m *esModule) markRequire(mods map[string]*esModule, id string) error {
 	}
 	if dep.cjsMode != cjsNone {
 		// require() returns module.exports, which the CommonJS binding holds.
-		return markExportProps(mods, dep, "default", nil, true, map[string]bool{})
+		return markExportProps(mods, dep, "default", nil, true, newCycleSet())
 	}
 	key, ok := m.requireLocals[id]
 	if !ok {
@@ -1220,7 +1232,7 @@ func (m *esModule) requireExpr(mods map[string]*esModule, id string) string {
 		return ""
 	}
 	if dep.cjsMode != cjsNone {
-		target, ok, err := dep.resolveExport(mods, "default", map[string]bool{})
+		target, ok, err := dep.resolveExport(mods, "default", newCycleSet())
 		if err != nil || !ok {
 			return ""
 		}
@@ -1525,7 +1537,7 @@ func assignNames(mods map[string]*esModule, order []string, names *namer) error 
 			if dep == nil {
 				continue
 			}
-			target, ok, err := dep.resolveExport(mods, imp.imported, map[string]bool{})
+			target, ok, err := dep.resolveExport(mods, imp.imported, newCycleSet())
 			if err != nil || !ok || target.mod == nil {
 				continue
 			}
@@ -1571,19 +1583,19 @@ func (m *esModule) markImport(mods map[string]*esModule, imp *esImport, prop str
 	}
 	m.need(dep.id)
 	if imp.namespace && (prop == "*" || imp.escapes) {
-		names, err := dep.publicNames(mods, map[string]bool{})
+		names, err := dep.publicNames(mods, newCycleSet())
 		if err != nil {
 			return err
 		}
 		for _, name := range names {
-			if err := markExport(mods, dep, name, map[string]bool{}); err != nil {
+			if err := markExport(mods, dep, name, newCycleSet()); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	if imp.namespace {
-		return markExport(mods, dep, prop, map[string]bool{})
+		return markExport(mods, dep, prop, newCycleSet())
 	}
 	imported := imp.imported
 	if imported == "*" {
@@ -1591,7 +1603,7 @@ func (m *esModule) markImport(mods map[string]*esModule, imp *esImport, prop str
 	}
 	// Named import: pass through property usage onto the exported local.
 	escapes := imp.escapes || len(imp.props) == 0
-	return markExportProps(mods, dep, imported, imp.props, escapes, map[string]bool{})
+	return markExportProps(mods, dep, imported, imp.props, escapes, newCycleSet())
 }
 
 func renderLinked(mods map[string]*esModule, order []string, entry *esModule, format string, helper string, cwd, rootDir string, preserve []string, sourceMap bool) string {
@@ -1653,12 +1665,12 @@ func renderLinked(mods map[string]*esModule, order []string, entry *esModule, fo
 		b.WriteString("\n\n")
 	}
 	named, def := entry.exportList(mods)
-	extStars := entry.externalStars(mods, map[string]bool{})
+	extStars := entry.externalStars(mods, newCycleSet())
 	// A chunk exposes the exports of every module it preserves, so importers can reach them.
 	named, def = preserveExports(mods, entry, preserve, named, def)
 	for _, id := range preserve {
 		if m := mods[id]; m != nil {
-			extStars = append(extStars, m.externalStars(mods, map[string]bool{})...)
+			extStars = append(extStars, m.externalStars(mods, newCycleSet())...)
 		}
 	}
 	if len(extStars) > 1 {
@@ -1767,12 +1779,13 @@ func exportName(item string) string {
 }
 
 // externalStars lists `export * from "spec"` targets reachable through internal star re-exports.
-func (m *esModule) externalStars(mods map[string]*esModule, stack map[string]bool) []string {
-	if m == nil || stack[m.id] {
+func (m *esModule) externalStars(mods map[string]*esModule, stack map[cycleKey]bool) []string {
+	key := cycleKey{mod: m}
+	if m == nil || stack[key] {
 		return nil
 	}
-	stack[m.id] = true
-	defer delete(stack, m.id)
+	stack[key] = true
+	defer delete(stack, key)
 	out := slices.Clone(m.extStars)
 	for _, id := range m.stars {
 		if dep := mods[id]; dep != nil {
@@ -2017,7 +2030,7 @@ func externalImports(mods []*esModule) []string {
 }
 
 func (entry *esModule) exportList(mods map[string]*esModule) (named []string, def string) {
-	names, err := entry.publicNames(mods, map[string]bool{})
+	names, err := entry.publicNames(mods, newCycleSet())
 	if err != nil {
 		return nil, ""
 	}
@@ -2025,7 +2038,7 @@ func (entry *esModule) exportList(mods map[string]*esModule) (named []string, de
 		if !entry.liveExp[name] {
 			continue
 		}
-		target, ok, err := entry.resolveExport(mods, name, map[string]bool{})
+		target, ok, err := entry.resolveExport(mods, name, newCycleSet())
 		if err != nil || !ok {
 			continue
 		}
@@ -2161,13 +2174,13 @@ func (m *esModule) namespaceLocalObjects(mods map[string]*esModule) []string {
 
 // namespaceProps renders the live exports of dep as getter properties so the object stays a live view.
 func (m *esModule) namespaceProps(mods map[string]*esModule, dep *esModule) string {
-	names, _ := dep.publicNames(mods, map[string]bool{})
+	names, _ := dep.publicNames(mods, newCycleSet())
 	var props []string
 	for _, exp := range names {
 		if !dep.liveExp[exp] {
 			continue
 		}
-		target, ok, err := dep.resolveExport(mods, exp, map[string]bool{})
+		target, ok, err := dep.resolveExport(mods, exp, newCycleSet())
 		if err != nil || !ok {
 			continue
 		}
@@ -2370,7 +2383,7 @@ func (m *esModule) propBinding(mods map[string]*esModule, imp *esImport, prop st
 	if dep == nil {
 		return ""
 	}
-	target, ok, err := dep.resolveExport(mods, prop, map[string]bool{})
+	target, ok, err := dep.resolveExport(mods, prop, newCycleSet())
 	if err != nil || !ok {
 		return ""
 	}
@@ -2424,13 +2437,13 @@ func (m *esModule) dynamicNamespace(mods map[string]*esModule, id string) string
 	if dep == nil {
 		return "Promise.resolve({})"
 	}
-	names, _ := dep.publicNames(mods, map[string]bool{})
+	names, _ := dep.publicNames(mods, newCycleSet())
 	var parts []string
 	for _, name := range names {
 		if !dep.liveExp[name] {
 			continue
 		}
-		target, ok, err := dep.resolveExport(mods, name, map[string]bool{})
+		target, ok, err := dep.resolveExport(mods, name, newCycleSet())
 		if err != nil || !ok {
 			continue
 		}

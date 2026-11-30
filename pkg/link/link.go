@@ -154,12 +154,12 @@ func Link(mods map[string]Module, entryID string, opts Options) (Result, error) 
 		if err := m.instantiate(parsed); err != nil {
 			return Result{}, err
 		}
-		names, err := m.publicNames(parsed, map[string]bool{})
+		names, err := m.publicNames(parsed, newCycleSet())
 		if err != nil {
 			return Result{}, err
 		}
 		for _, name := range names {
-			if err := markExport(parsed, m, name, map[string]bool{}); err != nil {
+			if err := markExport(parsed, m, name, newCycleSet()); err != nil {
 				return Result{}, err
 			}
 		}
