@@ -3,18 +3,17 @@ package sourcemap
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"os"
-	"path/filepath"
 	"strings"
 
-	"github.com/startracex/build/pkg/asset"
-	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/properpack/pkg/asset"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/modpath"
+	"github.com/startracex/tsgo/pkg/vfs"
 )
 
-// marshalMap encodes a source map object with the settings the v1 encoder used:
-// sorted keys, '<', '>', '&', U+2028 and U+2029 escaped, and invalid UTF-8
-// replaced with U+FFFD. Source maps embed file contents, so keeping the same
-// escaping leaves the output byte-stable for the same input.
+// marshalMap encodes a map with the v1 encoder's settings:
+// sorted keys, escaped HTML/JS chars, and invalid UTF-8 replaced with U+FFFD.
+// Matching that escaping keeps output byte-stable since maps embed file contents.
 func marshalMap(v any) ([]byte, error) {
 	return json.Marshal(v,
 		json.Deterministic(true),
@@ -24,96 +23,66 @@ func marshalMap(v any) ([]byte, error) {
 	)
 }
 
-// AppSourceMap builds a line-level source map from linker source comments.
-func AppSourceMap(js, file string) string {
-	lines := strings.Split(js, "\n")
+// AppSourceMap builds a line-level map from linker source comments,
+// reading marked sources through fs to fill sourcesContent.
+// A nil fs reads the OS file system.
+func AppSourceMap(fs vfs.FS, js, file string) *Map {
 	var sources []string
 	index := map[string]int{}
 	contents := map[string]string{}
-	var points []mapPoint
+	points := make([]mapPoint, 0, strings.Count(js, "\n")+1)
 	current := -1
 	srcLine := 0
-	for i, line := range lines {
+	genLine := 0
+	for line := range strings.SplitSeq(js, "\n") {
 		if name, ok := sourceComment(line); ok {
 			n, seen := index[name]
 			if !seen {
 				n = len(sources)
 				index[name] = n
 				sources = append(sources, name)
-				contents[name] = readIfExists(name)
+				contents[name] = readIfExists(fs, name)
 			}
 			current = n
 			srcLine = 0
-		}
-		if current < 0 {
+			genLine++
 			continue
 		}
-		points = append(points, mapPoint{genLine: i, source: current, srcLine: srcLine})
-		if _, isComment := sourceComment(line); !isComment {
-			srcLine++
+		if current < 0 {
+			genLine++
+			continue
 		}
+		points = append(points, mapPoint{genLine: genLine, source: current, srcLine: srcLine})
+		srcLine++
+		genLine++
 	}
-	content := make([]*string, len(sources))
+	content := make([]string, len(sources))
 	for i, name := range sources {
-		text := contents[name]
-		content[i] = &text
+		content[i] = contents[name]
 	}
-	raw := map[string]any{
-		"version":        3,
-		"file":           file,
-		"sources":        sources,
-		"names":          []string{},
-		"mappings":       encodeMappings(points),
-		"sourcesContent": content,
-	}
-	buf, err := marshalMap(raw)
+	buf, err := encodeMapJSON(sources, content, encodeMappings(points), map[string]any{"file": file})
 	if err != nil {
-		return "{}"
+		return newMap("{}")
 	}
-	return string(buf)
-}
-
-type mapPoint struct {
-	genLine int
-	source  int
-	srcLine int
-}
-
-func encodeMappings(points []mapPoint) string {
-	var b strings.Builder
-	lastSrc := 0
-	lastLine := 0
-	lastCol := 0
-	line := 0
-	first := true
-	for _, p := range points {
-		for line < p.genLine {
-			b.WriteByte(';')
-			line++
-			first = true
-		}
-		if !first {
-			b.WriteByte(',')
-		}
-		first = false
-		b.WriteString(vlq(0))
-		b.WriteString(vlq(p.source - lastSrc))
-		b.WriteString(vlq(p.srcLine - lastLine))
-		b.WriteString(vlq(0 - lastCol))
-		lastSrc = p.source
-		lastLine = p.srcLine
-		lastCol = 0
-	}
-	return b.String()
+	return newMap(string(buf))
 }
 
 // LinesBeforeSourceComment counts generated lines before the first linker // path marker.
 func LinesBeforeSourceComment(js string) int {
-	lines := strings.Split(js, "\n")
-	for i, line := range lines {
-		if _, ok := sourceComment(line); ok {
-			return i
+	line := 0
+	for len(js) > 0 {
+		nl := strings.IndexByte(js, '\n')
+		text := js
+		if nl >= 0 {
+			text = js[:nl]
+			js = js[nl+1:]
+		} else {
+			js = ""
 		}
+		if _, ok := sourceComment(text); ok {
+			return line
+		}
+		line++
 	}
 	return 0
 }
@@ -130,101 +99,129 @@ func sourceComment(line string) (string, bool) {
 	return "", false
 }
 
-func readIfExists(path string) string {
-	buf, err := os.ReadFile(filepath.FromSlash(path))
+func readIfExists(fs vfs.FS, path string) string {
+	buf, err := modpath.ReadFile(fs, filepath.FromSlash(path))
 	if err != nil {
 		return ""
 	}
 	return string(buf)
 }
 
-func vlq(n int) string {
-	const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-	value := n
-	if value < 0 {
-		value = (-value << 1) | 1
-	} else {
-		value <<= 1
+// nonNil encodes an absent list as [] rather than null, which source map consumers may reject.
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
 	}
-	var out []byte
-	for {
-		digit := value & 31
-		value >>= 5
-		if value > 0 {
-			digit |= 32
-		}
-		out = append(out, chars[digit])
-		if value == 0 {
-			break
-		}
+	return s
+}
+
+// sourceMapSource returns the path stored for source relative to outputDir (holding the emitted .map), matching tsc.
+// A source under src with a map under build becomes "../src/index.ts", not "index.ts" relative to the source root.
+func sourceMapSource(outputDir, source string) string {
+	if outputDir == "" {
+		return filepath.ToSlash(source)
 	}
-	return string(out)
+	rel, err := filepath.Rel(outputDir, source)
+	if err != nil || rel == "." {
+		return filepath.Base(source)
+	}
+	return filepath.ToSlash(rel)
 }
 
 // RetargetSourceMap rewrites file/sources for a per-module map.
-func RetargetSourceMap(mapText, fileName, sourceName, sourceContent string) string {
-	if strings.TrimSpace(mapText) == "" {
-		return ""
+// An empty outputDir keeps sourceName as given for callers that have not resolved the output location.
+func RetargetSourceMap(m *Map, fileName, sourceName, sourceContent, outputDir, sourceAbs string) *Map {
+	if m.IsZero() {
+		return nil
 	}
-	var raw map[string]any
-	if json.Unmarshal([]byte(mapText), &raw) != nil {
-		return mapText
+	name := sourceName
+	if outputDir != "" && sourceAbs != "" {
+		name = sourceMapSource(outputDir, sourceAbs)
 	}
-	raw["file"] = fileName
-	raw["sources"] = []string{sourceName}
-	raw["sourcesContent"] = []string{sourceContent}
-	buf, err := marshalMap(raw)
-	if err != nil {
-		return mapText
-	}
-	return string(buf)
+	return withFields(m, func(fields map[string]any) {
+		fields["file"] = fileName
+		fields["sourceRoot"] = ""
+		// Lists are written as []any, the shape decoding produces,
+		// so a later field edit (RelativizeSourceMap) finds them with the same type assertion.
+		fields["sources"] = []any{name}
+		fields["sourcesContent"] = []any{sourceContent}
+	})
 }
 
-// IdentitySourceMap maps every generated line to the same source line. It
-// describes output whose text is unchanged, such as a module kept verbatim.
-func IdentitySourceMap(file, sourceName, sourceContent string) string {
+// IdentitySourceMap maps every generated line to the same source line for unchanged output, such as a verbatim module.
+// outputDir/sourceAbs, when set, place the source relative to the emitted map.
+func IdentitySourceMap(file, sourceName, sourceContent, outputDir, sourceAbs string) *Map {
 	lines := strings.Count(sourceContent, "\n") + 1
-	points := make([]mapPointCol, 0, lines)
+	buf := make([]byte, 0, lines*5-1)
 	for i := range lines {
-		points = append(points, mapPointCol{genLine: i, source: 0, srcLine: i})
+		if i > 0 {
+			buf = append(buf, ';')
+		}
+		buf = appendVLQ(buf, 0)
+		buf = appendVLQ(buf, 0)
+		buf = appendVLQ(buf, min(i, 1))
+		buf = appendVLQ(buf, 0)
 	}
-	raw := map[string]any{
-		"version":        3,
-		"file":           file,
-		"sources":        []string{sourceName},
-		"names":          []string{},
-		"mappings":       encodeMappingsCol(points),
-		"sourcesContent": []string{sourceContent},
+	name := sourceName
+	if outputDir != "" && sourceAbs != "" {
+		name = sourceMapSource(outputDir, sourceAbs)
 	}
-	buf, err := marshalMap(raw)
+	out, err := encodeMapJSON([]string{name}, []string{sourceContent}, string(buf), map[string]any{
+		"file":       file,
+		"sourceRoot": "",
+	})
 	if err != nil {
-		return "{}"
+		return newMap("{}")
 	}
-	return string(buf)
+	return newMap(string(out))
 }
 
-// RelativizeDeclarationMap makes absolute source paths relative to root.
-func RelativizeDeclarationMap(mapText, fileName, root string) string {
-	if strings.TrimSpace(mapText) == "" {
-		return ""
+// RelativizeSourceMap rewrites sources relative to outputDir (holding the emitted .map), matching tsc.
+// Relative input sources resolve against sourceBase first; absolute sources are used as-is.
+// sourceRoot here is NOT the tsconfig field, which ApplySourceMapConfig applies.
+func RelativizeSourceMap(m *Map, fileName, outputDir, sourceBase string) *Map {
+	if m.IsZero() {
+		return nil
 	}
-	var raw map[string]any
-	if json.Unmarshal([]byte(mapText), &raw) != nil {
-		return mapText
-	}
-	raw["file"] = fileName
-	sources, _ := raw["sources"].([]any)
-	for i, source := range sources {
-		name, _ := source.(string)
-		cleaned := filepath.FromSlash(name)
-		if filepath.IsAbs(cleaned) {
-			sources[i] = modpath.DisplayRel(root, cleaned)
+	return withFields(m, func(fields map[string]any) {
+		fields["file"] = fileName
+		sources, _ := fields["sources"].([]any)
+		if sources == nil {
+			return
 		}
+		// The decoded list is shared with the map this one was copied from, so it is copied before being rewritten.
+		rewritten := make([]any, len(sources))
+		copy(rewritten, sources)
+		for i, source := range rewritten {
+			name, _ := source.(string)
+			if name == "" {
+				continue
+			}
+			abs := filepath.FromSlash(name)
+			if !filepath.IsAbs(abs) && sourceBase != "" {
+				abs = filepath.Join(sourceBase, abs)
+			}
+			rewritten[i] = sourceMapSource(outputDir, abs)
+		}
+		fields["sources"] = rewritten
+	})
+}
+
+// ApplySourceMapConfig finalizes a map with tsconfig options that change contents but not mapping positions.
+// sourceRoot is written verbatim (tsc does not resolve it).
+// inlineSources false removes sourcesContent to match tsc; true fills it from sourceContent when absent.
+func ApplySourceMapConfig(m *Map, sourceRoot string, inlineSources bool, sourceContent string) *Map {
+	if m.IsZero() {
+		return nil
 	}
-	raw["sources"] = sources
-	buf, err := marshalMap(raw)
-	if err != nil {
-		return mapText
-	}
-	return string(buf)
+	return withFields(m, func(fields map[string]any) {
+		fields["sourceRoot"] = sourceRoot
+		if inlineSources {
+			if content, ok := fields["sourcesContent"].([]any); !ok || len(content) == 0 {
+				fields["sourcesContent"] = []any{sourceContent}
+			}
+		} else {
+			delete(fields, "sourcesContent")
+		}
+	})
 }

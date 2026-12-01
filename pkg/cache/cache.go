@@ -1,23 +1,25 @@
 package cache
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/v2"
-	"fmt"
-	"io"
 	"os"
-	"path/filepath"
-	"sort"
-	"strings"
 	"sync"
+
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/tsgo/pkg/tspath"
+	"github.com/startracex/tsgo/pkg/vfs"
 )
 
-// TranspileCache stores transpile results keyed by content hash on disk.
+// TranspileCache stores transpile results by content hash under dir, on fs when set or the OS file system otherwise.
 type TranspileCache struct {
-	dir string
-	mu  sync.Mutex
+	fs   vfs.FS
+	dir  string
+	lock [lockStripes]sync.Mutex
 }
+
+// lockStripes shards the lock by key, so concurrent reads of different modules never queue:
+// one lock for the whole cache would cap loading at a single core.
+const lockStripes = 64
 
 // Entry is one cached transpile result.
 type Entry struct {
@@ -25,74 +27,51 @@ type Entry struct {
 	Map string `json:"map,omitempty"`
 }
 
-// NewTranspileCache returns a disk cache, or nil when dir is empty.
-func NewTranspileCache(dir string) *TranspileCache {
+// NewTranspileCache returns a cache under dir, or nil when dir is empty.
+// An injected fs caches in the build tree so a virtual or wasm build caches where it reads;
+// nil uses the OS file system.
+func NewTranspileCache(fs vfs.FS, dir string) *TranspileCache {
 	if dir == "" {
 		return nil
 	}
-	return &TranspileCache{dir: dir}
+	return &TranspileCache{dir: dir, fs: fs}
 }
 
-// Key hashes path, source, one fingerprint of every option that changes the
-// emitted text, and an optional plugin/options suffix. The caller decides what
-// the option fingerprint covers.
-func (c *TranspileCache) Key(path, src, optionKey, transformKey string) string {
-	h := sha256.New()
-	h.Write([]byte(path))
-	h.Write([]byte{0})
-	h.Write([]byte(src))
-	h.Write([]byte{0})
-	h.Write([]byte(optionKey))
-	if transformKey != "" {
-		h.Write([]byte{0})
-		h.Write([]byte(transformKey))
+// stripe picks the lock for one key; a byte per key is enough to keep neighbours apart.
+func (c *TranspileCache) stripe(key string) *sync.Mutex {
+	var h uint32 = 2166136261
+	for i := 0; i < len(key); i++ {
+		h ^= uint32(key[i])
+		h *= 16777619
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return &c.lock[h%lockStripes]
 }
 
-// TransformCacheKey hashes the plugin names and the define/drop settings that
-// change the transform step. The order of the inputs never matters, so the same
-// configuration always yields the same key.
-func TransformCacheKey(pluginNames []string, define map[string]string, drop []string) string {
-	h := sha256.New()
-	if err := TransformCacheKeyWrite(h, pluginNames, define, drop); err != nil {
-		// The input is string slices and a string map, so this cannot fail;
-		// hashing a printable form keeps the key distinct if it ever does.
-		h = sha256.New()
-		_, _ = fmt.Fprintf(h, "%#v|%#v|%#v", pluginNames, define, drop)
-	}
-	sum := h.Sum(nil)
-	return hex.EncodeToString(sum[:16])
-}
-
-// TransformCacheKeyWrite streams the same fingerprint into w without building
-// the intermediate JSON in memory. Deterministic ordering is requested
-// explicitly: encoding/json/v2 does not sort map keys by default, and an
-// unsorted "define" map would make the key differ from run to run.
-func TransformCacheKeyWrite(w io.Writer, pluginNames []string, define map[string]string, drop []string) error {
-	names := append([]string(nil), pluginNames...)
-	sort.Strings(names)
-	drops := make([]string, 0, len(drop))
-	for _, d := range drop {
-		drops = append(drops, strings.ToLower(strings.TrimSpace(d)))
-	}
-	sort.Strings(drops)
-	return json.MarshalWrite(w, struct {
-		Plugins []string          `json:"plugins"`
-		Define  map[string]string `json:"define"`
-		Drop    []string          `json:"drop"`
-	}{names, define, drops}, json.Deterministic(true))
-}
-
-// Get loads a cache entry when present. The file is decoded as it is read, so a
-// large transpile result is not first copied into a byte slice.
+// Get loads a cache entry, decoding while it reads on the OS file system; a nil cache always misses.
 func (c *TranspileCache) Get(key string) (Entry, bool) {
 	if c == nil {
 		return Entry{}, false
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	f, err := os.Open(filepath.Join(c.dir, key+".json"))
+	mu := c.stripe(key)
+	mu.Lock()
+	defer mu.Unlock()
+	path := filepath.Join(c.dir, key+".json")
+	if c.fs != nil {
+		rooted, ok := tspath.TryRootedFilePathFromAbsolute(path)
+		if !ok {
+			return Entry{}, false
+		}
+		text, ok := c.fs.ReadFile(rooted)
+		if !ok {
+			return Entry{}, false
+		}
+		var ent Entry
+		if json.Unmarshal([]byte(text), &ent) != nil || ent.JS == "" {
+			return Entry{}, false
+		}
+		return ent, true
+	}
+	f, err := os.Open(filepath.Native(path))
 	if err != nil {
 		return Entry{}, false
 	}
@@ -104,19 +83,35 @@ func (c *TranspileCache) Get(key string) (Entry, bool) {
 	return ent, true
 }
 
-// Put stores a cache entry. The entry is encoded straight to the file, so a
-// large transpile result is not first copied into a byte slice.
+// Put stores a cache entry, encoding straight to the file on the OS file system; a nil cache drops it.
 func (c *TranspileCache) Put(key string, ent Entry) {
 	if c == nil {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_ = os.MkdirAll(c.dir, 0o755)
+	// The stripe keeps two writes of one key from interleaving; distinct keys never wait for each other.
+	mu := c.stripe(key)
+	mu.Lock()
+	defer mu.Unlock()
 	path := filepath.Join(c.dir, key+".json")
-	// A partial entry does not decode and is treated as a miss, but removing it
-	// keeps the cache directory clean.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if c.fs != nil {
+		// WriteFile creates the directory of the entry when the fs supports it.
+		rooted, ok := tspath.TryRootedFilePathFromAbsolute(path)
+		if !ok {
+			return
+		}
+		buf, err := json.Marshal(ent)
+		if err != nil {
+			return
+		}
+		if c.fs.WriteFile(rooted, string(buf)) != nil {
+			_ = c.fs.Remove(tspath.RootedPath(rooted))
+		}
+		return
+	}
+	_ = os.MkdirAll(c.dir, 0o755)
+	// Removing a partial entry keeps the cache directory clean; it would decode as a miss anyway.
+	native := filepath.Native(path)
+	f, err := os.OpenFile(native, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return
 	}
@@ -125,6 +120,6 @@ func (c *TranspileCache) Put(key string, ent Entry) {
 		err = closeErr
 	}
 	if err != nil {
-		_ = os.Remove(path)
+		_ = os.Remove(native)
 	}
 }

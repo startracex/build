@@ -3,33 +3,100 @@ package bundler
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/startracex/build/pkg/modpath"
-	"github.com/startracex/build/pkg/plugin"
-	"github.com/startracex/build/pkg/resolve"
+	"github.com/startracex/properpack/pkg/modpath"
+	"github.com/startracex/properpack/pkg/plugin"
+	"github.com/startracex/properpack/pkg/resolve"
+	"github.com/startracex/properpack/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/core"
 )
 
 func TestBuildRequiresMode(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 1;`)
-	_, err := Build(context.Background(), Options{
-		Entry:  filepath.Join(dir, "index.ts"),
-		OutDir: filepath.Join(dir, "dist"),
+	_, err := Generate(context.Background(), Options{
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			OutDir: filepath.Join(dir, "dist"),
+		}},
 	})
 	if err == nil || !strings.Contains(err.Error(), "unsupported mode") {
 		t.Fatalf("error = %v", err)
 	}
 }
 
+func TestBuildToWritesFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 1;`)
+	var written []Output
+	result, err := Build(context.Background(), Options{
+		Mode:    ModeLib,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			OutDir:      filepath.Join(dir, "dist"),
+			SourceMap:   new(true),
+			Declaration: new(true),
+		}},
+		Plugins: []plugin.Plugin{{
+			Generate: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
+				files[filepath.Join(dir, "dist", "extra.txt")] = plugin.File{Data: "extra\n"}
+				return files, nil
+			},
+		}},
+	}, func(file Output) error {
+		written = append(written, file)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Files) != 0 {
+		t.Fatalf("BuildTo kept files: %v", pathsOf(result.Files))
+	}
+	if result.JavaScript() == "" {
+		t.Fatal("BuildTo lost the entry JavaScript")
+	}
+	if result.Sources[filepath.ToSlash(filepath.Join(dir, "index.ts"))] == "" {
+		t.Fatalf("sources = %v", result.Sources)
+	}
+	names := map[string]string{}
+	for _, file := range written {
+		names[filepath.Base(file.Path)] = file.Data
+	}
+	for _, name := range []string{"index.js", "index.js.map", "index.d.ts", "extra.txt"} {
+		if _, ok := names[name]; !ok {
+			t.Fatalf("missing %s in %v", name, pathsOf(written))
+		}
+	}
+}
+
+func TestBuildToWriterError(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 1;`)
+	sentinel := errors.New("disk full")
+	_, err := Build(context.Background(), Options{
+		Mode:    ModeLib,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
+	}, func(Output) error { return sentinel })
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("error = %v", err)
+	}
+	if _, err := Build(context.Background(), Options{}, nil); err == nil {
+		t.Fatal("nil writer should be rejected")
+	}
+}
+
 func TestFixtureBundle(t *testing.T) {
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: filepath.Join("testdata", "app", "index.ts")})
+		Mode: ModeApp, Entries: []string{filepath.Join("testdata", "app", "index.ts")}})
 	if err != nil {
 		t.Fatalf("bundle: %v", err)
 	}
@@ -90,7 +157,7 @@ export function fromA(): string { return mark; }
 		t.Fatal(err)
 	}
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: a})
+		Mode: ModeApp, Entries: []string{a}})
 	if err != nil {
 		t.Fatalf("bundle: %v", err)
 	}
@@ -113,17 +180,19 @@ if (m.both() !== "AA") process.exit(1);
 	}
 }
 
-func TestBundleNodeModulesLibrary(t *testing.T) {
+func TestBundleLibrary(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), `import { secret } from "pkg"; export const value = secret;`)
 	writeFile(t, filepath.Join(dir, "node_modules", "pkg", "package.json"), `{"name":"pkg","type":"module","main":"index.js"}`)
 	writeFile(t, filepath.Join(dir, "node_modules", "pkg", "index.js"), `export const secret = "BUNDLED_SECRET";`)
 	out := filepath.Join(dir, "dist")
-	result, err := Build(context.Background(), Options{
-		Entries:           []string{filepath.Join(dir, "index.ts")},
-		Mode:              ModeLib,
-		OutDir:            out,
-		BundleNodeModules: true,
+	result, err := Generate(context.Background(), Options{
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Mode:    ModeLib,
+		Outputs: []OutputOptions{{
+			OutDir: out,
+		}},
+		Bundle: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +257,10 @@ export function jsxs(type, props) { return { type, props }; }
 		t.Fatal(err)
 	}
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: filepath.Join(dir, "ui.tsx"), JSX: JSXAutomatic})
+		Mode:            ModeApp,
+		Entries:         []string{filepath.Join(dir, "ui.tsx")},
+		CompilerOptions: &core.CompilerOptions{Jsx: core.JsxEmitReactJSX},
+	})
 	if err != nil {
 		t.Fatalf("bundle: %v", err)
 	}
@@ -219,7 +291,7 @@ export const value = missing;
 		t.Fatal(err)
 	}
 	_, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: entry})
+		Mode: ModeApp, Entries: []string{entry}})
 	if err == nil || !strings.Contains(err.Error(), "missing.js") {
 		t.Fatalf("error = %v", err)
 	}
@@ -232,7 +304,7 @@ func TestSyntaxError(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: entry})
+		Mode: ModeApp, Entries: []string{entry}})
 	if err == nil || !strings.Contains(err.Error(), "TS") {
 		t.Fatalf("error = %v", err)
 	}
@@ -251,8 +323,8 @@ export const value = thing;
 		t.Fatal(err)
 	}
 	code, err := Bundle(context.Background(), Options{
-		Mode:  ModeApp,
-		Entry: entry,
+		Mode:    ModeApp,
+		Entries: []string{entry},
 		Resolve: func(_, spec string) (string, bool, error) {
 			if spec == "alias:thing" {
 				return other, true, nil
@@ -289,7 +361,7 @@ export const sum = fromFile + virtualVal;
 	}
 
 	plugs := []plugin.Plugin{{
-		Resolve: func(_ plugin.HookCtx, source, _ string) (string, bool, bool, error) {
+		Resolve: func(_ context.Context, source, _ string) (string, bool, bool, error) {
 			switch source {
 			case "bare:pkg":
 				return real, false, true, nil
@@ -298,29 +370,33 @@ export const sum = fromFile + virtualVal;
 			}
 			return "", false, false, nil
 		},
-		Load: func(_ plugin.HookCtx, id string) (string, bool, error) {
+		Load: func(_ context.Context, id string) (string, bool, error) {
 			if filepath.ToSlash(id) == modpath.ModuleID(virtualID) {
 				return "export const virtualVal = 7;\n", true, nil
 			}
 			return "", false, nil
 		},
-		Transform: func(_ plugin.HookCtx, code, _ string) (string, string, error) {
-			return code + "\n" + markerTransform + "\n", "", nil
+		Transform: func(_ context.Context, code, _ string) (string, *sourcemap.Map, error) {
+			return code + "\n" + markerTransform + "\n", nil, nil
 		},
-		GenerateBundle: func(_ plugin.HookCtx, files []plugin.File) ([]plugin.File, error) {
-			for i := range files {
-				if strings.HasSuffix(files[i].Path, ".js") {
-					files[i].Data += "\n" + markerBundle + "\n"
+		Generate: func(_ context.Context, files map[string]plugin.File) (map[string]plugin.File, error) {
+			for key, file := range files {
+				if strings.HasSuffix(key, ".js") {
+					file.Data += "\n" + markerBundle + "\n"
+					files[key] = file
 				}
 			}
-			return append(files, plugin.File{Path: filepath.Join(dir, "extra.txt"), Data: "extra\n"}), nil
+			files[filepath.Join(dir, "extra.txt")] = plugin.File{Data: "extra\n"}
+			return files, nil
 		},
 	}}
 
-	result, err := Build(context.Background(), Options{
+	result, err := Generate(context.Background(), Options{
 		Mode:    ModeApp,
-		Entry:   entry,
-		OutFile: outFile,
+		Entries: []string{entry},
+		Outputs: []OutputOptions{{
+			OutFile: outFile,
+		}},
 		Plugins: plugs,
 	})
 	if err != nil {
@@ -331,7 +407,7 @@ export const sum = fromFile + virtualVal;
 		t.Fatalf("transform marker missing:\n%s", code)
 	}
 	if !strings.Contains(code, markerBundle) {
-		t.Fatalf("generateBundle marker missing:\n%s", code)
+		t.Fatalf("Generate marker missing:\n%s", code)
 	}
 	runNode(t, code, `
 import { pathToFileURL } from "node:url";
@@ -345,7 +421,77 @@ if (m.sum !== 10) { console.error("sum", m.sum); process.exit(1); }
 		}
 	}
 	if !extra {
-		t.Fatalf("generateBundle did not append extra.txt; files=%v", result.Files)
+		t.Fatalf("Generate did not append extra.txt; files=%v", result.Files)
+	}
+}
+
+func TestPluginInitHook(t *testing.T) {
+	dir := t.TempDir()
+	entry := filepath.Join(dir, "index.ts")
+	outFile := filepath.Join(dir, "from-init.js")
+	if err := os.WriteFile(entry, []byte("export const value = __VALUE__;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var order []string
+	plugs := []plugin.Plugin{
+		InitPlugin(func(_ context.Context, opts Options) (Options, error) {
+			order = append(order, "define")
+			opts.Define = map[string]string{"__VALUE__": "41"}
+			return opts, nil
+		}),
+		InitPlugin(func(_ context.Context, opts Options) (Options, error) {
+			order = append(order, "output")
+			opts.Outputs = []OutputOptions{{OutFile: outFile}}
+			return opts, nil
+		}),
+		{
+			Init: func(_ context.Context, value any) (any, error) {
+				order = append(order, "keep")
+				return nil, nil
+			},
+		},
+	}
+
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{entry},
+		Outputs: []OutputOptions{{OutFile: filepath.Join(dir, "original.js")}},
+		Plugins: plugs,
+	})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if got, want := strings.Join(order, ","), "define,output,keep"; got != want {
+		t.Fatalf("Init order = %q, want %q", got, want)
+	}
+	code := result.JavaScript()
+	if !strings.Contains(code, "41") || strings.Contains(code, "__VALUE__") {
+		t.Fatalf("Init define was not applied:\n%s", code)
+	}
+	var renamed bool
+	for _, f := range result.Files {
+		if strings.HasSuffix(f.Path, "from-init.js") {
+			renamed = true
+		}
+		if strings.HasSuffix(f.Path, "original.js") {
+			t.Fatalf("original output survived Init: %s", f.Path)
+		}
+	}
+	if !renamed {
+		t.Fatalf("Init output rename missing; files=%v", result.Files)
+	}
+}
+
+func TestPluginInitRejectsWrongType(t *testing.T) {
+	_, err := Generate(context.Background(), Options{
+		Mode: ModeApp,
+		Plugins: []plugin.Plugin{{
+			Init: func(context.Context, any) (any, error) { return "bad", nil },
+		}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "want bundler.Options") {
+		t.Fatalf("error = %v, want Init type mismatch", err)
 	}
 }
 
@@ -380,7 +526,7 @@ export function outer(): number {
 		t.Fatal(err)
 	}
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: filepath.Join(dir, "index.ts")})
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.ts")}})
 	if err != nil {
 		t.Fatalf("bundle: %v", err)
 	}
@@ -400,9 +546,11 @@ console.log("ok");
 
 func TestCJSFormat(t *testing.T) {
 	code, err := Bundle(context.Background(), Options{
-		Mode:   ModeApp,
-		Entry:  filepath.Join("testdata", "app", "index.ts"),
-		Format: FormatCJS,
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join("testdata", "app", "index.ts")},
+		Outputs: []OutputOptions{{
+			Format: FormatCJS,
+		}},
 	})
 	if err != nil {
 		t.Fatalf("bundle: %v", err)
@@ -425,7 +573,7 @@ func TestCJSFormat(t *testing.T) {
 
 func TestPackageResolution(t *testing.T) {
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: filepath.Join("testdata", "pkgapp", "src", "index.ts")})
+		Mode: ModeApp, Entries: []string{filepath.Join("testdata", "pkgapp", "src", "index.ts")}})
 	if err != nil {
 		t.Fatalf("bundle: %v", err)
 	}
@@ -474,9 +622,11 @@ console.log(JSON.stringify({
 	}
 
 	cjs, err := Bundle(context.Background(), Options{
-		Mode:   ModeApp,
-		Entry:  filepath.Join("testdata", "pkgapp", "src", "index.ts"),
-		Format: FormatCJS,
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join("testdata", "pkgapp", "src", "index.ts")},
+		Outputs: []OutputOptions{{
+			Format: FormatCJS,
+		}},
 	})
 	if err != nil {
 		t.Fatalf("cjs bundle: %v", err)
@@ -519,7 +669,7 @@ import { fromDyn } from "./dyn.js";
 export { fromDyn };
 `)
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: filepath.Join(dir, "index.ts")})
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.ts")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +704,7 @@ export const __commonJS = "user";
 export { fromDyn };
 `)
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: filepath.Join(dir, "index.ts")})
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.ts")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,11 +742,13 @@ import url from "./note.txt?url";
 export { text, url };
 `)
 	out := filepath.Join(dir, "dist")
-	result, err := Build(context.Background(), Options{
-		Mode:     ModeApp,
-		Entry:    filepath.Join(dir, "index.ts"),
-		OutFile:  filepath.Join(out, "bundle.mjs"),
-		Manifest: true,
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			OutFile:  filepath.Join(out, "bundle.mjs"),
+			Manifest: true,
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -635,9 +787,9 @@ console.log("drop-me");
 export const mode = __MODE__;
 export { tag };
 `)
-	result, err := Build(context.Background(), Options{
-		Mode:  ModeApp,
-		Entry: filepath.Join(dir, "index.ts"),
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
 		Outputs: []OutputOptions{
 			{Format: FormatESM, OutFile: filepath.Join(dir, "out", "index.mjs")},
 			{Format: FormatCJS, OutFile: filepath.Join(dir, "out", "index.cjs")},
@@ -676,10 +828,12 @@ func TestIIFEFormat(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 42;`)
 	code, err := Bundle(context.Background(), Options{
-		Mode:       ModeApp,
-		Entry:      filepath.Join(dir, "index.ts"),
-		Format:     FormatIIFE,
-		GlobalName: "App",
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			Format: FormatIIFE,
+			Name:   "App",
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -710,10 +864,12 @@ export const named = 3;
 export default 9;
 `)
 	code, err := Bundle(context.Background(), Options{
-		Mode:       ModeApp,
-		Entry:      filepath.Join(dir, "index.ts"),
-		Format:     FormatUMD,
-		GlobalName: "Pkg",
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			Format: FormatUMD,
+			Name:   "Pkg",
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -738,10 +894,12 @@ func TestUMDFormat(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 7;`)
 	code, err := Bundle(context.Background(), Options{
-		Mode:       ModeApp,
-		Entry:      filepath.Join(dir, "index.ts"),
-		Format:     FormatUMD,
-		GlobalName: "Lib",
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			Format: FormatUMD,
+			Name:   "Lib",
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -774,7 +932,7 @@ import { bag } from "./data";
 export const value = bag.keep;
 `)
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: filepath.Join(dir, "index.ts")})
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.ts")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -794,11 +952,13 @@ export function hello(name: string): string {
 }
 `)
 	sm := true
-	result, err := Build(context.Background(), Options{
-		Mode:      ModeApp,
-		Entry:     filepath.Join(dir, "index.ts"),
-		OutFile:   filepath.Join(dir, "out", "bundle.mjs"),
-		SourceMap: &sm,
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			OutFile:   filepath.Join(dir, "out", "bundle.mjs"),
+			SourceMap: &sm,
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -833,9 +993,11 @@ func TestIIFERequiresGlobalName(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 1;`)
 	_, err := Bundle(context.Background(), Options{
-		Mode:   ModeApp,
-		Entry:  filepath.Join(dir, "index.ts"),
-		Format: FormatIIFE,
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			Format: FormatIIFE,
+		}},
 	})
 	if err == nil {
 		t.Fatal("expected error for missing global name")
@@ -854,10 +1016,12 @@ import { shared } from "./util";
 export const fromB = shared;
 `)
 	out := filepath.Join(dir, "dist")
-	result, err := Build(context.Background(), Options{
+	result, err := Generate(context.Background(), Options{
 		Entries: []string{filepath.Join(dir, "a.ts"), filepath.Join(dir, "b.ts")},
 		Mode:    ModeApp,
-		OutDir:  out,
+		Outputs: []OutputOptions{{
+			OutDir: out,
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -898,10 +1062,12 @@ export async function load() {
 }
 `)
 	out := filepath.Join(dir, "dist")
-	result, err := Build(context.Background(), Options{
-		Entry:  filepath.Join(dir, "index.ts"),
-		Mode:   ModeApp,
-		OutDir: out,
+	result, err := Generate(context.Background(), Options{
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Mode:    ModeApp,
+		Outputs: []OutputOptions{{
+			OutDir: out,
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -921,25 +1087,154 @@ export async function load() {
 	}
 }
 
+// The dependency cache holds the packages a dev loop reads again and again, and nothing else:
+// a project module is edited constantly, so caching it there would only accumulate stale entries.
+func TestDepsCacheCachesPackagesOnly(t *testing.T) {
+	dir := t.TempDir()
+	depsCache := filepath.Join(dir, "node_modules", ".build", "deps")
+	writeFile(t, filepath.Join(dir, "node_modules", "dep", "package.json"), `{"name":"dep","type":"module","module":"index.js"}`)
+	writeFile(t, filepath.Join(dir, "node_modules", "dep", "index.js"), `export const dep = 1;
+`)
+	writeFile(t, filepath.Join(dir, "src", "index.ts"), `import { dep } from "dep";
+export const value = dep;
+`)
+	opts := Options{
+		Mode:         ModeApp,
+		Entries:      []string{filepath.Join(dir, "src", "index.ts")},
+		Outputs:      []OutputOptions{{OutFile: filepath.Join(dir, "out.mjs")}},
+		DepsCacheDir: depsCache,
+	}
+	before, err := Generate(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(depsCache)
+	if err != nil {
+		t.Fatalf("dependency cache not written: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("cache holds %d entries, want the one dependency: %v", len(entries), namesOf(entries))
+	}
+	entry := filepath.Join(depsCache, entries[0].Name())
+	first, err := os.Stat(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := Generate(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := filesOf(after), filesOf(before); !maps.Equal(got, want) {
+		t.Fatalf("cached build output differs:\n%v\n---\n%v", got, want)
+	}
+	// A hit is never written back, so the entry keeps the time the first build stamped on it.
+	reused, err := os.Stat(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reused.ModTime().Equal(first.ModTime()) {
+		t.Fatalf("dependency entry rewritten on a hit: %v -> %v", first.ModTime(), reused.ModTime())
+	}
+	entries, err = os.ReadDir(depsCache)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("a second build changed the entry count: %v %v", err, namesOf(entries))
+	}
+}
+
+func namesOf(entries []os.DirEntry) []string {
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
 func TestTranspileCache(t *testing.T) {
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "cache")
 	writeFile(t, filepath.Join(dir, "index.ts"), `export const n = 1;`)
 	opts := Options{
-		Mode:     ModeApp,
-		Entry:    filepath.Join(dir, "index.ts"),
-		OutFile:  filepath.Join(dir, "a.mjs"),
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			OutFile: filepath.Join(dir, "a.mjs"),
+		}},
 		CacheDir: cache,
 	}
-	if _, err := Build(context.Background(), opts); err != nil {
+	if _, err := Generate(context.Background(), opts); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(cache)
 	if err != nil || len(entries) == 0 {
 		t.Fatalf("cache not written: %v", err)
 	}
-	if _, err := Build(context.Background(), opts); err != nil {
+	if _, err := Generate(context.Background(), opts); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A cache entry holds the text from before Transform and define/drop run,
+// so a changed transform must reach the output instead of a stale entry,
+// and neither change may cost a cache entry it never wrote.
+func TestTranspileCacheIgnoresLaterStages(t *testing.T) {
+	dir := t.TempDir()
+	cacheDir := filepath.Join(dir, "cache")
+	writeFile(t, filepath.Join(dir, "index.ts"), `export const tag = "MARK";
+export const flag = __FLAG__;
+`)
+	build := func(marker, flag string) string {
+		t.Helper()
+		result, err := Generate(context.Background(), Options{
+			Mode:     ModeApp,
+			Entries:  []string{filepath.Join(dir, "index.ts")},
+			Outputs:  []OutputOptions{{OutFile: filepath.Join(dir, "out.mjs")}},
+			CacheDir: cacheDir,
+			Define:   map[string]string{"__FLAG__": `"` + flag + `"`},
+			Plugins: []plugin.Plugin{{
+				// The name is the same in both builds on purpose: a name cannot fingerprint behavior.
+				Name: "rewrite",
+				Transform: func(_ context.Context, code, _ string) (string, *sourcemap.Map, error) {
+					return strings.ReplaceAll(code, `"MARK"`, `"`+marker+`"`), nil, nil
+				},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var js string
+		for _, f := range result.Files {
+			switch filepath.Ext(f.Path) {
+			case ".mjs", ".js":
+				js += f.Data
+			}
+		}
+		return js
+	}
+	cacheEntries := func() int {
+		t.Helper()
+		entries, err := os.ReadDir(cacheDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+
+	first := build("one", "alpha")
+	if !strings.Contains(first, `"one"`) || !strings.Contains(first, `"alpha"`) {
+		t.Fatalf("first build did not reach the transform and define stages:\n%s", first)
+	}
+	if n := cacheEntries(); n != 1 {
+		t.Fatalf("cache entries after the first build = %d, want 1", n)
+	}
+	second := build("two", "beta")
+	if !strings.Contains(second, `"two"`) || !strings.Contains(second, `"beta"`) {
+		t.Fatalf("a cache entry from before the transform was reused:\n%s", second)
+	}
+	if strings.Contains(second, `"one"`) || strings.Contains(second, `"alpha"`) {
+		t.Fatalf("second build kept output from the first build:\n%s", second)
+	}
+	if n := cacheEntries(); n != 1 {
+		t.Fatalf("cache entries = %d after changing only the transform and define, want the same entry", n)
 	}
 }
 
@@ -1000,10 +1295,12 @@ Promise.resolve(typeof m.load === "function" ? m.load() : 0).then((load) => {
 func TestEmitDefaultsMatchTSC(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 1;`)
-	result, err := Build(context.Background(), Options{
-		Entry:  filepath.Join(dir, "index.ts"),
-		Mode:   ModeLib,
-		OutDir: filepath.Join(dir, "dist"),
+	result, err := Generate(context.Background(), Options{
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Mode:    ModeLib,
+		Outputs: []OutputOptions{{
+			OutDir: filepath.Join(dir, "dist"),
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1043,13 +1340,15 @@ import { vend } from "./vendor";
 export const b = vend + "-b";
 `)
 	out := filepath.Join(dir, "dist")
-	result, err := Build(context.Background(), Options{
+	result, err := Generate(context.Background(), Options{
 		Mode:    ModeApp,
 		Entries: []string{filepath.Join(dir, "a.ts"), filepath.Join(dir, "b.ts")},
-		OutDir:  out,
-		ManualChunks: map[string]string{
-			"vendor": "vendor",
-		},
+		Outputs: []OutputOptions{{
+			OutDir: out,
+			ManualChunks: map[string]string{
+				"vendor": "vendor",
+			},
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1078,9 +1377,9 @@ if (false) {
 }
 `)
 	code, err := Bundle(context.Background(), Options{
-		Mode:   ModeApp,
-		Entry:  filepath.Join(dir, "index.ts"),
-		Define: map[string]string{"__DEV__": "false"},
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Define:  map[string]string{"__DEV__": "false"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1105,7 +1404,7 @@ import { s } from "./shared";
 export const b = s;
 `)
 	out := filepath.Join(dir, "dist")
-	result, err := Build(context.Background(), Options{
+	result, err := Generate(context.Background(), Options{
 		Mode:    ModeApp,
 		Entries: []string{filepath.Join(dir, "a.ts"), filepath.Join(dir, "b.ts")},
 		Outputs: []OutputOptions{
@@ -1140,11 +1439,13 @@ func pathsOf(files []Output) []string {
 }
 
 func TestAppDeclarationsAndSourceMap(t *testing.T) {
-	result, err := Build(context.Background(), Options{
-		Mode:      ModeApp,
-		Entry:     filepath.Join("testdata", "app", "index.ts"),
-		OutFile:   filepath.Join("dist", "app.mjs"),
-		SourceMap: new(true),
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join("testdata", "app", "index.ts")},
+		Outputs: []OutputOptions{{
+			OutFile:   filepath.Join("dist", "app.mjs"),
+			SourceMap: new(true),
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1201,13 +1502,15 @@ export function add(a: number, b: number): number { return a + b; }
 export const value = 7;
 `)
 	out := filepath.Join(dir, "dist")
-	result, err := Build(context.Background(), Options{
-		Entry:          filepath.Join(dir, "index.ts"),
-		Mode:           ModeLib,
-		OutDir:         out,
-		SourceMap:      new(true),
-		Declaration:    new(true),
-		DeclarationMap: new(true),
+	result, err := Generate(context.Background(), Options{
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Mode:    ModeLib,
+		Outputs: []OutputOptions{{
+			OutDir:         out,
+			SourceMap:      new(true),
+			Declaration:    new(true),
+			DeclarationMap: new(true),
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1262,7 +1565,7 @@ export const value = 7;
 		t.Fatalf("library map = %s", raw)
 	}
 	for _, file := range result.Files {
-		if !strings.HasPrefix(file.Path, out) {
+		if !strings.HasPrefix(file.Path, filepath.ToSlash(out)) {
 			t.Fatalf("output %s is outside %s", file.Path, out)
 		}
 	}
@@ -1278,7 +1581,7 @@ export const value = secret;
 	writeFile(t, filepath.Join(dir, "node_modules", "left-out", "index.js"), `export const secret = "BUNDLED_SECRET";`)
 	code, err := Bundle(context.Background(), Options{
 		Mode:     ModeApp,
-		Entry:    filepath.Join(dir, "index.ts"),
+		Entries:  []string{filepath.Join(dir, "index.ts")},
 		External: []string{"left-out"},
 	})
 	if err != nil {
@@ -1300,7 +1603,7 @@ export function value(): number { return 1; }
 console.log("SIDE_EFFECT_MARKER");
 `)
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: filepath.Join(dir, "index.ts")})
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.ts")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1316,11 +1619,13 @@ func TestJSONImportTrimsWhitespace(t *testing.T) {
 import data from "./data.json";
 export default data;
 `)
-	result, err := Build(context.Background(), Options{
-		Entry:  filepath.Join(dir, "index.ts"),
-		OutDir: filepath.Join(dir, "out"),
-		Format: FormatCJS,
-		Mode:   ModeLib,
+	result, err := Generate(context.Background(), Options{
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			OutDir: filepath.Join(dir, "out"),
+			Format: FormatCJS,
+		}},
+		Mode: ModeLib,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1352,7 +1657,7 @@ console.log("SIDE_EFFECT_MARKER");
 export const unused = 1;
 `)
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: filepath.Join(dir, "index.ts")})
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.ts")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1374,7 +1679,7 @@ const dropped = /*#__PURE__*/ mark("DROP_PURE");
 export { kept };
 `)
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: filepath.Join(dir, "index.ts")})
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.ts")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1394,7 +1699,7 @@ class Kept { method() { return "KEEP_CLASS"; } }
 export function value() { return new Kept().method(); }
 `)
 	code, err := Bundle(context.Background(), Options{
-		Mode: ModeApp, Entry: filepath.Join(dir, "index.ts")})
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.ts")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1418,10 +1723,12 @@ export function value(): number { return 1; }
 console.log("JS_SIDE_EFFECT");
 `)
 	writeFile(t, filepath.Join(dir, "style.css"), `.x { color: red; }`)
-	result, err := Build(context.Background(), Options{
-		Mode:   ModeApp,
-		Entry:  filepath.Join(dir, "index.ts"),
-		OutDir: filepath.Join(dir, "out"),
+	result, err := Generate(context.Background(), Options{
+		Mode:    ModeApp,
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Outputs: []OutputOptions{{
+			OutDir: filepath.Join(dir, "out"),
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1441,6 +1748,171 @@ console.log("JS_SIDE_EFFECT");
 	}
 	if !hasCSS {
 		t.Fatal("CSS side-effect import was not kept")
+	}
+}
+
+func TestUnusedImportKeepsSideEffects(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.js"), `
+import { unused } from "./effect.js";
+export const value = 1;
+`)
+	writeFile(t, filepath.Join(dir, "effect.js"), `
+console.log("UNUSED_IMPORT_EFFECT");
+export function unused() { return 1; }
+`)
+	code, err := Bundle(context.Background(), Options{
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.js")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(code, "UNUSED_IMPORT_EFFECT") {
+		t.Fatalf("an unused import dropped the module's side effects:\n%s", code)
+	}
+	if strings.Contains(code, "function unused") {
+		t.Fatalf("an unused import kept the export it never used:\n%s", code)
+	}
+}
+
+func TestUnusedImportDroppedWhenPackageHasNoSideEffects(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "pkg", "package.json"), `{"sideEffects":false}`)
+	writeFile(t, filepath.Join(dir, "index.js"), `
+import { unused } from "./pkg/effect.js";
+export const value = 1;
+`)
+	writeFile(t, filepath.Join(dir, "pkg", "effect.js"), `
+console.log("PACKAGE_EFFECT");
+export function unused() { return 1; }
+`)
+	code, err := Bundle(context.Background(), Options{
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.js")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(code, "PACKAGE_EFFECT") {
+		t.Fatalf(`a package with "sideEffects":false kept its effects:\n%s`, code)
+	}
+}
+
+func TestUnusedReexportKeepsSideEffects(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "mod.js"), `
+console.log("REEXPORT_EFFECT");
+export function f() { return 1; }
+`)
+	writeFile(t, filepath.Join(dir, "barrel.js"), `export { f } from "./mod.js";`)
+	writeFile(t, filepath.Join(dir, "index.js"), `
+import { f } from "./barrel.js";
+export const value = 1;
+`)
+	code, err := Bundle(context.Background(), Options{
+		Mode: ModeApp, Entries: []string{filepath.Join(dir, "index.js")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(code, "REEXPORT_EFFECT") {
+		t.Fatalf("an unused re-export dropped the module's side effects:\n%s", code)
+	}
+}
+
+func TestOutputsHaveIndependentEmitSettings(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 1;`)
+	withMaps := filepath.Join(dir, "with-maps")
+	plain := filepath.Join(dir, "plain")
+	result, err := Generate(context.Background(), Options{
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Mode:    ModeLib,
+		Outputs: []OutputOptions{
+			{
+				OutDir:         withMaps,
+				SourceMap:      new(true),
+				Declaration:    new(true),
+				DeclarationMap: new(true),
+			},
+			{OutDir: plain, Declaration: new(true)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	maps, declarations, plainMaps, plainDeclarations := 0, 0, 0, 0
+	for _, file := range result.Files {
+		path := filepath.ToSlash(file.Path)
+		switch {
+		case strings.HasPrefix(path, filepath.ToSlash(withMaps)+"/") && strings.HasSuffix(path, ".js.map"):
+			maps++
+		case strings.HasPrefix(path, filepath.ToSlash(withMaps)+"/") && strings.HasSuffix(path, ".d.ts"):
+			declarations++
+		case strings.HasPrefix(path, filepath.ToSlash(plain)+"/") && strings.HasSuffix(path, ".map"):
+			plainMaps++
+		case strings.HasPrefix(path, filepath.ToSlash(plain)+"/") && strings.HasSuffix(path, ".d.ts"):
+			plainDeclarations++
+		}
+	}
+	if maps == 0 || declarations == 0 {
+		t.Fatalf("first output missing maps or declarations: %v", pathsOf(result.Files))
+	}
+	if plainMaps != 0 {
+		t.Fatalf("second output emitted maps: %v", pathsOf(result.Files))
+	}
+	if plainDeclarations == 0 {
+		t.Fatalf("second output missing declarations: %v", pathsOf(result.Files))
+	}
+}
+
+func TestOutputsInheritCompilerOptions(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "index.ts"), `export const value = 1;`)
+	inherited := filepath.Join(dir, "inherited")
+	overridden := filepath.Join(dir, "overridden")
+	result, err := Generate(context.Background(), Options{
+		Entries: []string{filepath.Join(dir, "index.ts")},
+		Mode:    ModeLib,
+		CompilerOptions: &core.CompilerOptions{
+			SourceMap:      core.TSTrue,
+			Declaration:    core.TSTrue,
+			DeclarationMap: core.TSTrue,
+		},
+		Outputs: []OutputOptions{
+			{OutDir: inherited},
+			{
+				OutDir:         overridden,
+				SourceMap:      new(false),
+				DeclarationMap: new(false),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inheritedPrefix := filepath.ToSlash(inherited) + "/"
+	overriddenPrefix := filepath.ToSlash(overridden) + "/"
+	counts := map[string]int{}
+	for _, file := range result.Files {
+		path := filepath.ToSlash(file.Path)
+		switch {
+		case strings.HasPrefix(path, inheritedPrefix) && strings.HasSuffix(path, ".js.map"):
+			counts["inheritedJSMap"]++
+		case strings.HasPrefix(path, inheritedPrefix) && strings.HasSuffix(path, ".d.ts.map"):
+			counts["inheritedDTSMap"]++
+		case strings.HasPrefix(path, inheritedPrefix) && strings.HasSuffix(path, ".d.ts"):
+			counts["inheritedDTS"]++
+		case strings.HasPrefix(path, overriddenPrefix) && strings.HasSuffix(path, ".d.ts"):
+			counts["overriddenDTS"]++
+		case strings.HasPrefix(path, overriddenPrefix) && strings.HasSuffix(path, ".map"):
+			counts["overriddenMap"]++
+		}
+	}
+	if counts["inheritedJSMap"] == 0 || counts["inheritedDTS"] == 0 || counts["inheritedDTSMap"] == 0 {
+		t.Fatalf("inherited output missing tsconfig artifacts: %v", pathsOf(result.Files))
+	}
+	if counts["overriddenDTS"] == 0 {
+		t.Fatalf("overridden output missing inherited declarations: %v", pathsOf(result.Files))
+	}
+	if counts["overriddenMap"] != 0 {
+		t.Fatalf("overridden output ignored explicit false: %v", pathsOf(result.Files))
 	}
 }
 
@@ -1506,4 +1978,20 @@ func runNodeExt(t *testing.T, code, kind, script string) string {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
 	return string(out)
+}
+
+// A canceled context stops the walk before it parses and emits the whole graph.
+func TestCanceledBuildStopsEarly(t *testing.T) {
+	dir := t.TempDir()
+	entry := writeModuleGraph(t, dir, 200)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := Generate(ctx, Options{
+		Mode:    ModeApp,
+		Entries: []string{entry},
+		Outputs: []OutputOptions{{OutDir: filepath.Join(dir, "dist")}},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
 }

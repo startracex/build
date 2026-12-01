@@ -1,26 +1,22 @@
 package bundler
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 
-	"github.com/startracex/build/pkg/jsedit"
-	"github.com/startracex/build/pkg/modpath"
-	"github.com/startracex/build/pkg/sourcemap"
-	"github.com/startracex/build/pkg/wrap"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/jsedit"
+	"github.com/startracex/properpack/pkg/modpath"
+	"github.com/startracex/properpack/pkg/output"
+	"github.com/startracex/properpack/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/wrap"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
-// emitSplit builds entry bundles plus shared/dynamic chunks for an app graph.
-//
-// Every import() target becomes its own chunk, so the dynamic import stays
-// lazy. Modules reachable from several entries go to a shared chunk.
-func (b *bundler) emitSplit(entries []string) (*Result, error) {
-	b.chunkPaths = map[string]string{}
+// emitSplit builds entry bundles plus shared/dynamic chunks;
+// import() targets stay lazy and multi-entry modules are shared.
+func (b *emitter) emitSplit(entries []string) (*Result, error) {
 	graph := b.staticDeps()
 	asyncEdges := b.dynamicImportEdges()
 
@@ -32,7 +28,7 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 		entrySync[id] = reach(graph, id)
 	}
 
-	// Modules reachable from ≥2 entry roots (static) are shared across entries.
+	// Modules reachable from multiple entries are shared.
 	entryOwner := map[string]int{}
 	for _, set := range entrySync {
 		for id := range set {
@@ -42,7 +38,7 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 	sharedMods := map[string]bool{}
 	for id, n := range entryOwner {
 		if n > 1 {
-			// Entry roots themselves stay in their entry files.
+			// Entry roots stay in their own entry files.
 			isEntry := slices.Contains(entryIDs, id)
 			if !isEntry {
 				sharedMods[id] = true
@@ -88,12 +84,11 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 		}
 	}
 
-	var files []Output
-	manifest := map[string]string{}
+	var plans []chunkPlan
 
-	// Manual chunk assignments override automatic shared/async placement.
+	// Manual chunk assignments override automatic placement.
 	manualGroups := map[string][]string{}
-	for id := range b.units {
+	for id := range b.units.Iterator() {
 		if name := b.manualChunkName(id); name != "" {
 			rel := "chunks/" + name + ".js"
 			b.chunkPaths[id] = rel
@@ -109,36 +104,31 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 	for _, name := range manualNames {
 		ids := manualGroups[name]
 		sort.Strings(ids)
-		rel := "chunks/" + name + ".js"
-		js, err := b.linkChunk(ids[0], rel, ids)
-		if err != nil {
-			return nil, err
+		rel := b.chunkOutputRel(name, name, ids, "chunks/"+name+".js")
+		for _, id := range ids {
+			b.chunkPaths[id] = rel
 		}
-		out := filepath.Join(b.opts.OutDir, filepath.FromSlash(rel))
-		files = append(files, Output{Path: out, Data: js})
-		manifest[rel] = out
+		plans = append(plans, chunkPlan{rel: rel, entryID: ids[0], preserve: ids, manifestKey: rel})
 	}
 
 	if len(sharedMods) > 0 {
-		sharedRel := "chunks/shared-" + shortHash(keysOf(sharedMods)) + ".js"
+		sharedIDs := keysOf(sharedMods)
+		sharedRel := b.chunkOutputRel("shared", "shared", sharedIDs, "chunks/shared-"+shortHash(sharedIDs)+".js")
 		for id := range sharedMods {
 			if _, ok := b.chunkPaths[id]; ok {
 				continue
 			}
 			b.chunkPaths[id] = sharedRel
 		}
-		root := keysOf(sharedMods)[0]
-		js, err := b.linkChunk(root, sharedRel, keysOf(sharedMods))
-		if err != nil {
-			return nil, err
-		}
-		out := filepath.Join(b.opts.OutDir, filepath.FromSlash(sharedRel))
-		files = append(files, Output{Path: out, Data: js})
-		manifest[sharedRel] = out
+		plans = append(plans, chunkPlan{rel: sharedRel, entryID: sharedIDs[0], preserve: sharedIDs, manifestKey: sharedRel})
 	}
 
 	asyncRootList := keysOf(asyncRoots)
 	sort.Strings(asyncRootList)
+	rootDir := b.rootDir
+	if rootDir == "" {
+		rootDir = modpath.DisplayRoot(b.cwd, entries)
+	}
 	for _, root := range asyncRootList {
 		if _, ok := b.chunkPaths[root]; ok {
 			continue
@@ -154,7 +144,12 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 			mods[id] = true
 		}
 		mods[root] = true
-		chunkRel := "chunks/" + chunkName(root) + ".js"
+		chunkRel := b.chunkOutputRel(
+			modpath.BaseStem(root),
+			entryRelPath(rootDir, root),
+			[]string{root},
+			"chunks/"+chunkName(root)+".js",
+		)
 		for id := range mods {
 			if !sharedMods[id] {
 				if _, ok := b.chunkPaths[id]; ok {
@@ -163,41 +158,138 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 				b.chunkPaths[id] = chunkRel
 			}
 		}
-		js, err := b.linkChunk(root, chunkRel, nil)
-		if err != nil {
-			return nil, err
-		}
-		out := filepath.Join(b.opts.OutDir, filepath.FromSlash(chunkRel))
-		files = append(files, Output{Path: out, Data: js})
-		manifest[root] = out
+		plans = append(plans, chunkPlan{rel: chunkRel, entryID: root, manifestKey: root})
 	}
 
-	var entryJS string
-	rootDir := b.opts.RootDir
-	if rootDir == "" {
-		rootDir = modpath.DisplayRoot(entries)
+	// Every chunk is its own file, and what one chunk contains was settled above,
+	// so the links run on bounded workers. The plan order still decides the file order,
+	// whichever worker finishes first. The link input is rendered once here, before any worker starts:
+	// it is the one memo the workers share,
+	// and filling it on first use would let two of them write it at the same time.
+	b.linkInput()
+	chunkJS, err := b.linkPlans(plans)
+	if err != nil {
+		return nil, err
 	}
+	var files []Output
+	manifest := map[string]string{}
+	for i, plan := range plans {
+		out := filepath.Join(b.output.OutDir, filepath.FromSlash(plan.rel))
+		files = append(files, Output{Path: out, Data: chunkJS[i]})
+		manifest[plan.manifestKey] = out
+	}
+
+	entryPlans := make([]entryPlan, len(entries))
 	for i, e := range entries {
 		rel := filepath.Base(modpath.JavascriptOutputAbs(e))
 		if r, err := filepath.Rel(rootDir, modpath.JavascriptOutputAbs(e)); err == nil {
 			rel = filepath.ToSlash(r)
 		}
-		emitFmt := b.format
-		linkFmt := emitFmt
-		if linkFmt == FormatIIFE || linkFmt == FormatUMD {
-			b.format = FormatCJS
+		// Chunk imports resolve from the entry's output directory, which a name pattern can move;
+		// hashing changes only the file name.
+		entryRel, fullPath := b.renderedEntryRel(rel, b.output.Format, "")
+		entryDir := filepath.Dir(entryRel)
+		if fullPath {
+			if r, err := filepath.Rel(b.output.OutDir, entryRel); err == nil {
+				entryDir = filepath.Dir(r)
+			}
 		}
-		linked, err := b.linkModules(modpath.ModuleID(e), nil)
-		b.format = emitFmt
-		if err != nil {
+		chunk := "index.js"
+		if entryDir != "" {
+			chunk = entryDir + "/index.js"
+		}
+		entryPlans[i] = entryPlan{entry: e, rel: rel, chunk: chunk}
+	}
+	entryFiles, err := b.linkEntries(entryPlans)
+	if err != nil {
+		return nil, err
+	}
+
+	var entryJS string
+	entryOut := make(map[string]string, len(entries))
+	for i, plan := range entryPlans {
+		got := entryFiles[i]
+		if got.mapData != "" {
+			files = append(files, Output{Path: got.out + ".map", Data: got.mapData})
+		}
+		files = append(files, Output{Path: got.out, Data: got.js})
+		entryOut[plan.entry] = got.out
+		if i == 0 {
+			entryJS = got.js
+		}
+		// An HTML page rewrites its script src from this table.
+		b.sources[filepath.ToSlash(plan.entry)] = got.out
+		manifest[plan.entry] = got.out
+	}
+
+	result := &Result{Files: files, Manifest: manifest, entry: entryJS}
+	for _, e := range entries {
+		if err := b.emitEntryCSS(result, entryOut[e], e); err != nil {
 			return nil, err
 		}
-		js := wrap.WrapFormat(linked, string(emitFmt), b.opts.GlobalName)
-		out := filepath.Join(b.opts.OutDir, filepath.FromSlash(rel))
-		if b.sourceMap {
-			mapName := filepath.Base(out) + ".map"
-			js = strings.TrimRight(js, "\n") + "\n//# sourceMappingURL=" + mapName + "\n"
-			mapData := b.composeAppSourceMap(linked, filepath.Base(out))
+	}
+	return result, nil
+}
+
+// chunkPlan is one chunk file decided before any of them is linked.
+type chunkPlan struct {
+	rel         string
+	entryID     string
+	preserve    []string
+	manifestKey string
+}
+
+// entryPlan is one entry file decided before any of them is linked.
+type entryPlan struct {
+	entry string
+	rel   string
+	chunk string
+}
+
+// entryFile is the linked result of one entry.
+type entryFile struct {
+	out     string
+	js      string
+	mapData string
+}
+
+// linkPlans links every chunk, on bounded workers when the build is concurrent.
+func (b *emitter) linkPlans(plans []chunkPlan) ([]string, error) {
+	out := make([]string, len(plans))
+	err := parallel(b.ctx, b.concurrency, len(plans), func(i int) error {
+		js, err := b.linkChunk(plans[i].entryID, plans[i].rel, plans[i].preserve)
+		if err != nil {
+			return err
+		}
+		out[i] = js
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// linkEntries links and wraps every entry, on bounded workers when the build is concurrent.
+func (b *emitter) linkEntries(plans []entryPlan) ([]entryFile, error) {
+	out := make([]entryFile, len(plans))
+	emitFmt := b.output.Format
+	linkFmt := emitFmt
+	if linkFmt == FormatIIFE || linkFmt == FormatUMD {
+		linkFmt = FormatCJS
+	}
+	err := parallel(b.ctx, b.concurrency, len(plans), func(i int) error {
+		plan := plans[i]
+		linked, linkedMaps, err := b.linkModules(linkContext{format: linkFmt, chunk: plan.chunk}, modpath.ModuleID(plan.entry), nil)
+		if err != nil {
+			return err
+		}
+		js := wrap.WrapFormat(linked, string(emitFmt), b.output.Name)
+		out[i].out = b.entryOutputPath(plan.rel, emitFmt, js)
+		if b.output.sourceMap(b.compilerOpts) {
+			mapName := filepath.Base(out[i].out) + ".map"
+			js = jsedit.AppendSourceMappingURL(js, mapName)
+			mapData := b.composeAppSourceMap(linked, filepath.Base(out[i].out), linkedMaps)
 			if emitFmt == FormatIIFE || emitFmt == FormatUMD {
 				if n := sourcemap.LinesBeforeSourceComment(js); n > 0 {
 					mapData = sourcemap.OffsetLines(mapData, n)
@@ -206,72 +298,160 @@ func (b *bundler) emitSplit(entries []string) (*Result, error) {
 					mapData = sourcemap.OffsetColumns(mapData, indent)
 				}
 			}
-			files = append(files, Output{Path: out + ".map", Data: mapData})
+			out[i].mapData = mapData.JSON()
 		}
-		files = append(files, Output{Path: out, Data: js})
-		if i == 0 {
-			entryJS = js
-		}
-		// An HTML page rewrites its script src from this table.
-		b.sources[filepath.ToSlash(e)] = out
-		manifest[e] = out
+		out[i].js = js
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	result := &Result{Files: files, Manifest: manifest, entry: entryJS}
-	for _, e := range entries {
-		rel := filepath.Base(modpath.JavascriptOutputAbs(e))
-		if r, err := filepath.Rel(rootDir, modpath.JavascriptOutputAbs(e)); err == nil {
-			rel = filepath.ToSlash(r)
-		}
-		out := filepath.Join(b.opts.OutDir, filepath.FromSlash(rel))
-		b.emitEntryCSS(result, out, e)
-	}
-	return result, nil
+	return out, nil
 }
 
-func (b *bundler) linkChunk(entryID, chunkRel string, preserve []string) (string, error) {
-	prev := b.linkingChunk
-	b.linkingChunk = chunkRel
-	js, err := b.linkModules(entryID, preserve)
-	b.linkingChunk = prev
+// entryOutputPath resolves a name template, EntryFileNames, or the rootDir-relative layout.
+func (b *emitter) entryOutputPath(defaultRel string, format Format, js string) string {
+	pattern := b.entryPattern()
+	if pattern == "" {
+		return filepath.Join(b.output.OutDir, filepath.FromSlash(defaultRel))
+	}
+	hash := ""
+	if output.HasHashPlaceholder(pattern) {
+		hash = output.ContentHash(js)
+	}
+	rel, fullPath := b.renderedEntryRel(defaultRel, format, hash)
+	if fullPath {
+		return rel
+	}
+	return filepath.Join(b.output.OutDir, filepath.FromSlash(rel))
+}
+
+// entryPattern prefers the full-path --out-file template over OutDir-joined EntryFileNames.
+func (b *emitter) entryPattern() string {
+	if b.output.NameTemplate != "" {
+		return b.output.NameTemplate
+	}
+	return b.output.EntryFileNames
+}
+
+// renderedEntryRel renders an entry path without OutDir; fullPath marks a complete NameTemplate path.
+func (b *emitter) renderedEntryRel(defaultRel string, format Format, hash string) (string, bool) {
+	pattern := b.entryPattern()
+	if pattern == "" {
+		return defaultRel, false
+	}
+	rendered := output.RenderFileName(pattern, output.FileNameParts{
+		Name:   modpath.BaseStem(defaultRel),
+		Path:   modpath.Stem(filepath.ToSlash(defaultRel)),
+		Ext:    modpath.Ext(defaultRel),
+		Type:   "entry",
+		Format: string(format),
+		Hash:   hash,
+	})
+	return filepath.ToSlash(rendered), b.output.NameTemplate != ""
+}
+
+// chunkOutputRel returns an OutDir-relative chunk path, using the built-in layout when ChunkFileNames is empty.
+func (b *emitter) chunkOutputRel(name, path string, mods []string, fallback string) string {
+	if b.output.ChunkFileNames == "" {
+		return fallback
+	}
+	hash := ""
+	if output.HasHashPlaceholder(b.output.ChunkFileNames) {
+		hash = shortHash(mods)
+	}
+	return filepath.ToSlash(output.RenderFileName(b.output.ChunkFileNames, output.FileNameParts{
+		Name:   name,
+		Path:   path,
+		Ext:    ".js",
+		Type:   "chunk",
+		Format: string(FormatESM),
+		Hash:   hash,
+	}))
+}
+
+// entryRelPath returns the rootDir-relative entry path without extension for [path] patterns.
+func entryRelPath(rootDir, abs string) string {
+	p := modpath.JavascriptOutputAbs(abs)
+	if r, err := filepath.Rel(rootDir, p); err == nil {
+		return modpath.Stem(filepath.ToSlash(r))
+	}
+	return modpath.BaseStem(p)
+}
+
+// linkChunk links one chunk in the output's own format,
+// which is what the entry that imports it expects;
+// the chunk file itself is written without a wrapper.
+func (b *emitter) linkChunk(entryID, chunkRel string, preserve []string) (string, error) {
+	// A chunk file carries no source map of its own, so the per-module maps are dropped here.
+	js, _, err := b.linkModules(linkContext{format: b.output.Format, chunk: chunkRel}, entryID, preserve)
 	if err != nil {
 		return "", err
 	}
 	return wrap.WrapFormat(js, string(FormatESM), ""), nil
 }
 
-func (b *bundler) staticDeps() map[string][]string {
-	out := map[string][]string{}
-	for id, unit := range b.units {
+// staticDeps maps each module to the modules it imports. The graph is resolved once per build,
+// since chunking and CSS both ask for it, and both are read-only afterwards.
+func (b *emitter) staticDeps() map[string][]string {
+	return b.graph.deps()
+}
+
+// dynamicImportEdges lists import() targets; require() is synchronous and must not become a chunk root.
+func (b *emitter) dynamicImportEdges() map[string]map[string]bool {
+	return b.graph.asyncEdges()
+}
+
+// collectStaticDeps resolves every module's imports once.
+// Parsing and resolving are independent per module,
+// so a concurrent build spreads them over workers.
+func (b *bundler) collectStaticDeps() map[string][]string {
+	ids := b.unitIDs()
+	out := make(map[string][]string, len(ids))
+	resolved := make([][]string, len(ids))
+	_ = parallel(b.ctx, b.concurrency, len(ids), func(i int) error {
+		id := ids[i]
+		unit := b.unit(id)
 		file := unit.file
 		if file == nil {
 			file = jsedit.ParseEmittedJS(unit.code)
 		}
 		for _, spec := range specifiers(file) {
-			resolved, external, err := b.resolve(filepath.FromSlash(id), spec)
-			if err != nil || external || resolved == "" {
+			target, external, err := b.resolve(filepath.FromSlash(id), spec)
+			if err != nil || external || target == "" {
 				continue
 			}
-			dep := modpath.ModuleID(resolved)
-			if _, loaded := b.units[dep]; !loaded {
-				// The graph must not point at a module that was never loaded:
-				// a chunk built from such an id has no entry module.
+			dep := modpath.ModuleID(target)
+			if !b.units.Has(dep) {
+				// A chunk must not point at a module that was never loaded, which has no entry module.
 				continue
 			}
-			out[id] = append(out[id], dep)
+			resolved[i] = append(resolved[i], dep)
+		}
+		return nil
+	})
+	for i, id := range ids {
+		if len(resolved[i]) > 0 {
+			out[id] = resolved[i]
 		}
 	}
 	return out
 }
 
-// dynamicImportEdges lists the import() targets of each module. A require call
-// is synchronous and stays in its bundle, so it must not become a chunk root.
-func (b *bundler) dynamicImportEdges() map[string]map[string]bool {
-	edges := map[string]map[string]bool{}
-	for id, unit := range b.units {
-		file := jsedit.ParseEmittedJS(unit.code)
+// collectAsyncEdges lists the import() targets of every module.
+func (b *bundler) collectAsyncEdges() map[string]map[string]bool {
+	ids := b.unitIDs()
+	edges := make(map[string]map[string]bool, len(ids))
+	found := make([]map[string]bool, len(ids))
+	_ = parallel(b.ctx, b.concurrency, len(ids), func(i int) error {
+		id := ids[i]
+		unit := b.unit(id)
+		file := unit.file
+		if file == nil {
+			file = jsedit.ParseEmittedJS(unit.code)
+		}
 		if file.Statements == nil {
-			continue
+			return nil
 		}
 		ast.ForEachDynamicImportOrRequireCall(file, true, false, func(node *ast.Node, argument *ast.Expression) bool {
 			if argument == nil || !isImportCall(node) {
@@ -281,20 +461,26 @@ func (b *bundler) dynamicImportEdges() map[string]map[string]bool {
 			if spec == "" {
 				return false
 			}
-			resolved, external, err := b.resolve(filepath.FromSlash(id), spec)
-			if err != nil || external || resolved == "" {
+			target, external, err := b.resolve(filepath.FromSlash(id), spec)
+			if err != nil || external || target == "" {
 				return false
 			}
-			target := modpath.ModuleID(resolved)
-			if _, loaded := b.units[target]; !loaded {
+			dep := modpath.ModuleID(target)
+			if !b.units.Has(dep) {
 				return false
 			}
-			if edges[id] == nil {
-				edges[id] = map[string]bool{}
+			if found[i] == nil {
+				found[i] = map[string]bool{}
 			}
-			edges[id][target] = true
+			found[i][dep] = true
 			return false
 		})
+		return nil
+	})
+	for i, id := range ids {
+		if len(found[i]) > 0 {
+			edges[id] = found[i]
+		}
 	}
 	return edges
 }
@@ -337,16 +523,15 @@ func keysOf(m map[string]bool) []string {
 }
 
 func shortHash(parts []string) string {
-	h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return hex.EncodeToString(h[:])[:8]
+	return output.ContentHash(strings.Join(parts, "\x00"))[:output.DefaultHashLength]
 }
 
-func (b *bundler) manualChunkName(moduleID string) string {
-	if b == nil || len(b.opts.ManualChunks) == 0 {
+func (b *emitter) manualChunkName(moduleID string) string {
+	if b == nil || len(b.output.ManualChunks) == 0 {
 		return ""
 	}
 	bestKey, bestName := "", ""
-	for key, name := range b.opts.ManualChunks {
+	for key, name := range b.output.ManualChunks {
 		if key == "" || name == "" {
 			continue
 		}

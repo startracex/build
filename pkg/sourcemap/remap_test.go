@@ -3,19 +3,17 @@ package sourcemap
 import (
 	"encoding/json/v2"
 	"testing"
-
-	"github.com/startracex/build/pkg/jsedit"
 )
 
 func TestRemapEditsDeletionShiftsLines(t *testing.T) {
 	src := "a();\nb();\nc();\n"
-	mapText := testMap("out.js", "in.ts", "src", []mapPointCol{
+	m := testMap("out.js", "in.ts", "src", []mapPointCol{
 		{genLine: 0, genCol: 0, source: 0, srcLine: 0, srcCol: 0},
 		{genLine: 1, genCol: 0, source: 0, srcLine: 1, srcCol: 0},
 		{genLine: 2, genCol: 0, source: 0, srcLine: 2, srcCol: 0},
 	})
-	out := RemapEdits(mapText, src, []jsedit.Edit{{Start: 5, End: 10, Text: ""}})
-	points := decodeAllPoints(mustMappings(t, out))
+	out := RemapEdits(m, src, []Edit{{Start: 5, End: 10, Text: ""}})
+	points := decodeAllPoints(mustMappings(t, out.JSON()))
 	if len(points) != 2 {
 		t.Fatalf("points = %+v", points)
 	}
@@ -32,12 +30,12 @@ func TestRemapEditsDeletionShiftsLines(t *testing.T) {
 
 func TestRemapEditsReplacementKeepsPoint(t *testing.T) {
 	src := "const x = __DEV__;\n"
-	mapText := testMap("out.js", "in.ts", "src", []mapPointCol{
+	m := testMap("out.js", "in.ts", "src", []mapPointCol{
 		{genLine: 0, genCol: 10, source: 0, srcLine: 0, srcCol: 10},
 		{genLine: 0, genCol: 17, source: 0, srcLine: 0, srcCol: 17},
 	})
-	out := RemapEdits(mapText, src, []jsedit.Edit{{Start: 10, End: 17, Text: "false"}})
-	points := decodeAllPoints(mustMappings(t, out))
+	out := RemapEdits(m, src, []Edit{{Start: 10, End: 17, Text: "false"}})
+	points := decodeAllPoints(mustMappings(t, out.JSON()))
 	if len(points) != 2 {
 		t.Fatalf("points = %+v", points)
 	}
@@ -51,12 +49,12 @@ func TestRemapEditsReplacementKeepsPoint(t *testing.T) {
 
 func TestRemapEditsDropsDeletedPoints(t *testing.T) {
 	src := "dead();\nlive();\n"
-	mapText := testMap("out.js", "in.ts", "src", []mapPointCol{
+	m := testMap("out.js", "in.ts", "src", []mapPointCol{
 		{genLine: 0, genCol: 0, source: 0, srcLine: 0, srcCol: 0},
 		{genLine: 1, genCol: 0, source: 0, srcLine: 1, srcCol: 0},
 	})
-	out := RemapEdits(mapText, src, []jsedit.Edit{{Start: 0, End: 8, Text: ""}})
-	points := decodeAllPoints(mustMappings(t, out))
+	out := RemapEdits(m, src, []Edit{{Start: 0, End: 8, Text: ""}})
+	points := decodeAllPoints(mustMappings(t, out.JSON()))
 	if len(points) != 1 || points[0].srcLine != 1 {
 		t.Fatalf("points = %+v", points)
 	}
@@ -67,22 +65,22 @@ func TestRemapEditsDropsDeletedPoints(t *testing.T) {
 
 func TestRemapEditsStagesChain(t *testing.T) {
 	src := "if (__DEV__) {\nlive();\n}\n"
-	first := []jsedit.Edit{{Start: 4, End: 11, Text: "true"}}
-	second := []jsedit.Edit{{Start: 0, End: 12, Text: ""}, {Start: 21, End: 22, Text: ""}}
-	step1, err := jsedit.ApplyEdits(src, first)
+	first := []Edit{{Start: 4, End: 11, Text: "true"}}
+	second := []Edit{{Start: 0, End: 12, Text: ""}, {Start: 21, End: 22, Text: ""}}
+	step1, err := ApplyEdits(src, first)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mapText := testMap("out.js", "in.ts", "src", []mapPointCol{
+	m := testMap("out.js", "in.ts", "src", []mapPointCol{
 		{genLine: 1, genCol: 0, source: 0, srcLine: 1, srcCol: 0},
 	})
 	for _, stage := range []struct {
 		src   string
-		edits []jsedit.Edit
+		edits []Edit
 	}{{src, first}, {step1, second}} {
-		mapText = RemapEdits(mapText, stage.src, stage.edits)
+		m = RemapEdits(m, stage.src, stage.edits)
 	}
-	points := decodeAllPoints(mustMappings(t, mapText))
+	points := decodeAllPoints(mustMappings(t, m.JSON()))
 	if len(points) != 1 {
 		t.Fatalf("points = %+v", points)
 	}
@@ -92,21 +90,21 @@ func TestRemapEditsStagesChain(t *testing.T) {
 }
 
 func TestRemapEditsNoEdits(t *testing.T) {
-	mapText := testMap("out.js", "in.ts", "src", []mapPointCol{
+	m := testMap("out.js", "in.ts", "src", []mapPointCol{
 		{genLine: 0, genCol: 0, source: 0, srcLine: 0, srcCol: 0},
 	})
-	if out := RemapEdits(mapText, "a();", nil); out != mapText {
-		t.Fatalf("empty edit list changed the map: %s", out)
+	if out := RemapEdits(m, "a();", nil); out != m {
+		t.Fatalf("empty edit list changed the map: %s", out.JSON())
 	}
 }
 
-// TestVLQRoundTrip guards the sign bit of the base64 VLQ decoder: every
-// negative delta must decode back to the value that produced it.
+// TestVLQRoundTrip guards the VLQ decoder's sign bit: every negative delta must decode back to its original value.
 func TestVLQRoundTrip(t *testing.T) {
 	for _, n := range []int{0, 1, -1, 2, -2, 31, -31, 1024, -1024} {
-		values, count := decodeVLQs(vlq(n))
-		if count != 1 || values[0] != n {
-			t.Fatalf("vlq(%d) = %q decodes to %v", n, vlq(n), values)
+		encoded := vlq(n)
+		value, next, ok := decodeVLQ(encoded, 0)
+		if !ok || value != n || next != len(encoded) {
+			t.Fatalf("vlq(%d) = %q decodes to %d (next %d, ok %v)", n, encoded, value, next, ok)
 		}
 	}
 	points := []mapPointCol{
@@ -125,7 +123,7 @@ func TestVLQRoundTrip(t *testing.T) {
 	}
 }
 
-func testMap(file, source, content string, points []mapPointCol) string {
+func testMap(file, source, content string, points []mapPointCol) *Map {
 	raw := map[string]any{
 		"version":        3,
 		"file":           file,
@@ -138,7 +136,7 @@ func testMap(file, source, content string, points []mapPointCol) string {
 	if err != nil {
 		panic(err)
 	}
-	return string(buf)
+	return newMap(string(buf))
 }
 
 func mustMappings(t *testing.T, mapText string) string {
@@ -150,4 +148,25 @@ func mustMappings(t *testing.T, mapText string) string {
 		t.Fatalf("map is not JSON: %v\n%s", err, mapText)
 	}
 	return raw.Mappings
+}
+
+// Source map columns are UTF-16 code units,
+// so a line with non-ASCII text before a mapping must not be treated as a byte offset:
+// doing so drops the point inside an unrelated replacement.
+func TestRemapEditsCountsUTF16Columns(t *testing.T) {
+	src := "var a = \"中文\"; foo();\n"
+	// foo starts at byte 18 but at UTF-16 column 14.
+	m := testMap("out.js", "in.ts", "src", []mapPointCol{
+		{genLine: 0, genCol: 0, source: 0, srcLine: 0, srcCol: 0},
+		{genLine: 0, genCol: 14, source: 0, srcLine: 0, srcCol: 14},
+	})
+	// Replacing the literal (8 bytes, 4 units) with "x" (3 bytes, 3 units) moves foo to column 13.
+	out := RemapEdits(m, src, []Edit{{Start: 8, End: 16, Text: `"x"`}})
+	points := decodeAllPoints(mustMappings(t, out.JSON()))
+	if len(points) != 2 {
+		t.Fatalf("points = %+v", points)
+	}
+	if points[1].genCol != 13 {
+		t.Fatalf("point after replacement = %+v, want genCol 13", points[1])
+	}
 }

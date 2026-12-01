@@ -1,8 +1,6 @@
 package jsedit
 
 import (
-	"fmt"
-	"sort"
 	"strings"
 	"unicode"
 
@@ -12,48 +10,6 @@ import (
 	"github.com/startracex/tsgo/pkg/scanner"
 	"github.com/startracex/tsgo/pkg/tspath"
 )
-
-// Edit is a byte-range replacement in a source string.
-type Edit struct {
-	Start int
-	End   int
-	Text  string
-}
-
-// ApplyEditsWithMap applies edits and returns the new source plus a net line delta.
-func ApplyEditsWithMap(src string, edits []Edit) (string, int, error) {
-	var delta int
-	for _, e := range edits {
-		old := 0
-		if e.End > e.Start && e.End <= len(src) {
-			old = strings.Count(src[e.Start:e.End], "\n")
-		}
-		delta += strings.Count(e.Text, "\n") - old
-	}
-	out, err := ApplyEdits(src, edits)
-	if err != nil {
-		return "", 0, err
-	}
-	return out, delta, nil
-}
-
-// ApplyEdits applies ordered non-overlapping edits to src.
-func ApplyEdits(src string, edits []Edit) (string, error) {
-	sort.Slice(edits, func(i, j int) bool { return edits[i].Start < edits[j].Start })
-	var b strings.Builder
-	b.Grow(len(src) + len(edits)*16)
-	last := 0
-	for _, e := range edits {
-		if e.Start < last || e.End < e.Start || e.End > len(src) {
-			return "", fmt.Errorf("invalid require rewrite range %d:%d", e.Start, e.End)
-		}
-		b.WriteString(src[last:e.Start])
-		b.WriteString(e.Text)
-		last = e.End
-	}
-	b.WriteString(src[last:])
-	return b.String(), nil
-}
 
 // StripShebang removes a leading #! line from JavaScript source.
 func StripShebang(js string) string {
@@ -66,16 +22,12 @@ func StripShebang(js string) string {
 	return ""
 }
 
-// StripSourceMappingComment removes the sourceMappingURL comments from
-// JavaScript source. Both the "//#" and the legacy "//@" spelling are
-// removed, in the line-comment form and in the block-comment form.
-//
-// Line terminators follow the JavaScript rules: LF, CR, CRLF, LS (U+2028) and
-// PS (U+2029). A comment only reaches its own line terminator, so code that
-// follows the comment on the same logical line is kept.
+// StripSourceMappingComment removes //# and legacy //@ sourceMappingURL comments in line and block form;
+// line terminators follow JavaScript rules (LF, CR, CRLF, LS, PS),
+// and a comment ends at its own terminator so trailing code stays.
 func StripSourceMappingComment(src string) string {
 	// Fast path: most modules carry no source map comment at all.
-	if !strings.Contains(src, "sourceMappingURL=") {
+	if strings.LastIndex(src, "sourceMappingURL=") == -1 {
 		return src
 	}
 	exotic := strings.ContainsRune(src, '\u2028') || strings.ContainsRune(src, '\u2029')
@@ -94,16 +46,39 @@ func StripSourceMappingComment(src string) string {
 	return b.String()
 }
 
-// cutLine returns the end of the first line of src, excluding the line
-// terminator, and the start of the next line.
+// SplitSourceMappingComment separates a trailing sourceMappingURL comment from the code before it,
+// so a tool that drops comments can put the comment back unchanged.
+func SplitSourceMappingComment(code string) (body, comment string) {
+	const marker = "//# sourceMappingURL="
+	index := strings.LastIndex(code, marker)
+	if index < 0 {
+		return code, ""
+	}
+	end := strings.IndexByte(code[index:], '\n')
+	if end < 0 {
+		return code[:index], code[index:]
+	}
+	return code[:index], code[index : index+end]
+}
+
+// AppendSourceMappingURL puts a //# sourceMappingURL comment naming url after code.
+func AppendSourceMappingURL(code, url string) string {
+	return strings.TrimRight(code, "\n") + "\n//# sourceMappingURL=" + url + "\n"
+}
+
+// ReplaceSourceMappingURL drops an existing sourceMappingURL comment and appends one naming url.
+func ReplaceSourceMappingURL(code, url string) string {
+	return AppendSourceMappingURL(StripSourceMappingComment(code), url)
+}
+
+// cutLine returns the end of the first line (excluding its terminator) and the start of the next.
 func cutLine(src string, exotic bool) (lineEnd, next int) {
 	lf := strings.IndexByte(src, '\n')
 	limit := len(src)
 	if lf >= 0 {
 		limit = lf
 	}
-	// The terminator search stays inside the current line. Searching the whole
-	// remainder instead turns a LF-only file into O(n^2).
+	// Keep the terminator search inside the current line; searching the whole remainder makes an LF-only file O(n^2).
 	cr := strings.IndexByte(src[:limit], '\r')
 	ls, ps := -1, -1
 	if exotic {
@@ -136,7 +111,6 @@ func cutLine(src string, exotic bool) (lineEnd, next int) {
 	}
 }
 
-// isSourceMappingLine reports whether line is a sourceMappingURL comment.
 func isSourceMappingLine(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	switch {
@@ -148,17 +122,12 @@ func isSourceMappingLine(line string) bool {
 	return false
 }
 
-// hasSourceMappingURL reports whether rest is a sourceMappingURL directive:
-// "# sourceMappingURL=" or the legacy "@ sourceMappingURL=".
+// hasSourceMappingURL reports whether rest is a "# sourceMappingURL=" or legacy "@ sourceMappingURL=" directive.
 func hasSourceMappingURL(rest string) bool {
 	if rest == "" || (rest[0] != '#' && rest[0] != '@') {
 		return false
 	}
-	rest = rest[1:]
-	if rest == "" || rest[0] != ' ' {
-		return false
-	}
-	return strings.HasPrefix(rest[1:], "sourceMappingURL=")
+	return strings.HasPrefix(rest[1:], " sourceMappingURL=")
 }
 
 // ParseEmittedJS parses transpiled JavaScript for AST-based rewrites.
@@ -195,7 +164,7 @@ func WalkRequires(n *ast.Node, fn func(arg *ast.Node)) {
 	})
 }
 
-// WalkImportCalls visits import(...) call arguments under n.
+// WalkImportCalls visits the specifier of every import(...) call under n, skipping computed arguments.
 func WalkImportCalls(n *ast.Node, fn func(arg *ast.Node)) {
 	if n == nil {
 		return
@@ -213,6 +182,24 @@ func WalkImportCalls(n *ast.Node, fn func(arg *ast.Node)) {
 		WalkImportCalls(child, fn)
 		return false
 	})
+}
+
+// ContainsJSX reports whether n or any child is a JSX node. The parser accepts the JSX variant,
+// so a caller that needs plain JavaScript has to ask.
+func ContainsJSX(n *ast.Node) bool {
+	if n == nil {
+		return false
+	}
+	switch n.Kind {
+	case ast.KindJsxElement, ast.KindJsxSelfClosingElement, ast.KindJsxFragment:
+		return true
+	}
+	found := false
+	n.ForEachChild(func(child *ast.Node) bool {
+		found = ContainsJSX(child)
+		return found
+	})
+	return found
 }
 
 // IsIdentifierName reports whether name is a non-reserved JS identifier.

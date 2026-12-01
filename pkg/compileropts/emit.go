@@ -2,8 +2,8 @@ package compileropts
 
 import "github.com/startracex/tsgo/pkg/core"
 
-// Syntax holds the tsconfig switches that shape both the transpiled JavaScript
-// and the declaration output: decorators, JSX, and module syntax.
+// Syntax holds the tsconfig switches that shape both transpiled JavaScript and declaration output:
+// decorators, JSX, and module syntax.
 type Syntax struct {
 	ExperimentalDecorators  core.Tristate `json:"experimentalDecorators"`
 	EmitDecoratorMetadata   core.Tristate `json:"emitDecoratorMetadata"`
@@ -16,8 +16,7 @@ type Syntax struct {
 	ReactNamespace          string        `json:"reactNamespace"`
 }
 
-// SyntaxFrom reads the shared switches. A nil source yields the zero value,
-// which leaves the destination at its defaults.
+// SyntaxFrom reads the shared switches; a nil source yields the zero value.
 func SyntaxFrom(src *core.CompilerOptions) Syntax {
 	if src == nil {
 		return Syntax{}
@@ -35,7 +34,7 @@ func SyntaxFrom(src *core.CompilerOptions) Syntax {
 	}
 }
 
-// Apply copies the switches onto dst.
+// Apply writes syntax switches to dst without touching other options.
 func (o Syntax) Apply(dst *core.CompilerOptions) {
 	dst.ExperimentalDecorators = o.ExperimentalDecorators
 	dst.EmitDecoratorMetadata = o.EmitDecoratorMetadata
@@ -48,8 +47,8 @@ func (o Syntax) Apply(dst *core.CompilerOptions) {
 	dst.ReactNamespace = o.ReactNamespace
 }
 
-// JavaScript holds the switches that only change JavaScript text. A declaration
-// file carries no implementation, so these never reach declaration emit.
+// JavaScript holds the switches that only change JavaScript text;
+// a declaration carries no implementation, so these never reach declaration emit.
 type JavaScript struct {
 	IsolatedModules core.Tristate    `json:"isolatedModules"`
 	ImportHelpers   core.Tristate    `json:"importHelpers"`
@@ -72,8 +71,7 @@ func JavaScriptFrom(src *core.CompilerOptions) JavaScript {
 	}
 }
 
-// Apply copies the switches onto dst. A line ending is left at its default when
-// the tsconfig did not choose one.
+// Apply copies the switches onto dst, leaving NewLine at its default when the tsconfig did not choose one.
 func (o JavaScript) Apply(dst *core.CompilerOptions) {
 	dst.IsolatedModules = o.IsolatedModules
 	dst.ImportHelpers = o.ImportHelpers
@@ -86,8 +84,8 @@ func (o JavaScript) Apply(dst *core.CompilerOptions) {
 
 // Emit holds every tsconfig switch that changes transpiled JavaScript.
 type Emit struct {
-	Syntax     Syntax     `json:"syntax"`
 	JavaScript JavaScript `json:"javascript"`
+	Syntax     Syntax     `json:"syntax"`
 }
 
 // EmitFrom reads every switch that changes emitted JavaScript.
@@ -95,7 +93,7 @@ func EmitFrom(src *core.CompilerOptions) Emit {
 	return Emit{Syntax: SyntaxFrom(src), JavaScript: JavaScriptFrom(src)}
 }
 
-// Apply copies the switches onto dst.
+// Apply writes emit switches to dst without touching other options.
 func (o Emit) Apply(dst *core.CompilerOptions) {
 	o.Syntax.Apply(dst)
 	o.JavaScript.Apply(dst)

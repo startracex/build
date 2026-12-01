@@ -2,6 +2,7 @@ package define
 
 import (
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -15,7 +16,7 @@ false && removed();
 true || alsoRemoved();
 keep();
 `
-	out, stages, err := ApplyDefineDrop(src, nil, nil)
+	out, stages, err := applyStages(src, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,6 +250,7 @@ func TestValidateDefine(t *testing.T) {
 		{name: "ok", defines: map[string]string{"__DEV__": "false", "process.env.MODE": `"prod"`}},
 		{name: "empty value", defines: map[string]string{"__DEV__": "  "}, wantErr: "value is empty"},
 		{name: "bad value", defines: map[string]string{"__DEV__": "this is not js"}, wantErr: "not a JavaScript expression"},
+		{name: "jsx value", defines: map[string]string{"__ICON__": "<b>hi</b>"}, wantErr: "is JSX, not a JavaScript expression"},
 		{name: "statement value", defines: map[string]string{"__DEV__": "1; doThing()"}, wantErr: "not a single JavaScript expression"},
 		{name: "bad key", defines: map[string]string{"__DEV-__": "false"}, wantErr: "not an identifier"},
 		{name: "reserved key", defines: map[string]string{"class": "false"}, wantErr: "reserved word"},
@@ -256,7 +258,7 @@ func TestValidateDefine(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := Validate(tc.defines, tc.drop)
+			_, err := NewRewriter(tc.defines, tc.drop)
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -270,8 +272,8 @@ func TestValidateDefine(t *testing.T) {
 	}
 }
 
-func TestApplyDefineDropRejectsBadValue(t *testing.T) {
-	_, _, err := ApplyDefineDrop("const a = 1;", map[string]string{"__DEV__": "{"}, nil)
+func TestNewRewriterRejectsBadValue(t *testing.T) {
+	_, err := NewRewriter(map[string]string{"__DEV__": "{"}, nil)
 	if err == nil {
 		t.Fatal("invalid define value was accepted")
 	}
@@ -313,12 +315,56 @@ label: for (const key in bag) {
 	}
 }
 
-// apply runs the rewrite and fails the test on error.
 func apply(t *testing.T, src string, defines map[string]string, drop []string) string {
 	t.Helper()
-	out, _, err := ApplyDefineDrop(src, defines, drop)
+	out, _, err := applyStages(src, defines, drop)
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	return out
+}
+
+// applyStages compiles the rules once, as a build does, and rewrites one source with them.
+func applyStages(src string, defines map[string]string, drop []string) (string, []Stage, error) {
+	r, err := NewRewriter(defines, drop)
+	if err != nil {
+		return src, nil, err
+	}
+	return r.Apply(src)
+}
+
+// TestRewriterReusesRules guards one compiled Rewriter serving a whole build:
+// every module is rewritten independently, and several workers may share it.
+func TestRewriterReusesRules(t *testing.T) {
+	r, err := NewRewriter(map[string]string{"__DEV__": "false"}, []string{"console"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sources = 8
+	src := `if (__DEV__) { console.log("dev"); } else { keep(); }`
+	results := make([]string, sources)
+	errs := make([]error, sources)
+	var wg sync.WaitGroup
+	for i := range sources {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i], _, errs[i] = r.Apply(src)
+		}()
+	}
+	wg.Wait()
+	for i := range sources {
+		if errs[i] != nil {
+			t.Fatalf("source %d: %v", i, errs[i])
+		}
+		if strings.Contains(results[i], "__DEV__") || strings.Contains(results[i], "console") {
+			t.Fatalf("source %d was not rewritten:\n%s", i, results[i])
+		}
+		if !strings.Contains(results[i], "keep()") {
+			t.Fatalf("source %d lost live code:\n%s", i, results[i])
+		}
+		if results[i] != results[0] {
+			t.Fatalf("source %d differs from the first:\n%s\n---\n%s", i, results[i], results[0])
+		}
+	}
 }

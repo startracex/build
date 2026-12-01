@@ -3,19 +3,25 @@ package bundler
 import (
 	"context"
 	"fmt"
+	"os"
 	"path"
-	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 
-	"github.com/startracex/build/pkg/asset"
-	"github.com/startracex/build/pkg/cache"
-	"github.com/startracex/build/pkg/define"
-	"github.com/startracex/build/pkg/modpath"
-	"github.com/startracex/build/pkg/output"
-	"github.com/startracex/build/pkg/resolve"
-	"github.com/startracex/build/pkg/sourcemap"
-	"github.com/startracex/build/pkg/wrap"
+	"github.com/startracex/properpack/pkg/asset"
+	"github.com/startracex/properpack/pkg/cache"
+	"github.com/startracex/properpack/pkg/define"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/link"
+	"github.com/startracex/properpack/pkg/modpath"
+	"github.com/startracex/properpack/pkg/output"
+	"github.com/startracex/properpack/pkg/resolve"
+	"github.com/startracex/properpack/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/wrap"
 	"github.com/startracex/tsgo/pkg/core"
+	"github.com/startracex/tsgo/pkg/vfs"
+	"github.com/startracex/wangpkg/pkg/concurrent"
 )
 
 func preferredLoadFormat(outputs []OutputOptions) Format {
@@ -28,129 +34,224 @@ func preferredLoadFormat(outputs []OutputOptions) Format {
 	return FormatCJS
 }
 
-// resolutionPlatform fills in the platform when the caller left it open. A
-// single-file ESM bundle runs in a browser; every other layout keeps the
-// tsconfig semantics so Node consumers and declaration emit stay consistent.
-func resolutionPlatform(platform resolve.Platform, mode Mode, format Format) resolve.Platform {
-	if platform != resolve.PlatformAuto {
-		return platform
-	}
-	if mode == ModeApp && format == FormatESM {
-		return resolve.PlatformBrowser
-	}
-	return resolve.PlatformNeutral
-}
-
-// transformKeyFor fingerprints the plugin names and define/drop values that
-// change the transform step. Only a plugin with a transform hook can rewrite
-// source text, so the others are left out.
-func transformKeyFor(opts Options) string {
-	names := make([]string, 0, len(opts.Plugins))
-	for _, p := range opts.Plugins {
-		if p.Transform != nil {
-			names = append(names, p.Name)
+// effectiveRootDir returns Options.RootDir or the tsconfig rootDir, and "" when neither is set.
+func effectiveRootDir(opts Options, cwd string) string {
+	if opts.RootDir != "" {
+		if abs, err := modpath.AbsPath(cwd, opts.RootDir); err == nil {
+			return abs
 		}
 	}
-	return cache.TransformCacheKey(names, opts.Define, opts.Drop)
+	if opts.CompilerOptions != nil && opts.CompilerOptions.RootDir != "" {
+		return filepath.ToSlash(opts.CompilerOptions.RootDir.AsString())
+	}
+	return ""
+}
+
+// newTranspileCache resolves dir against cwd so virtual builds keep cache entries in their own tree.
+func newTranspileCache(fs vfs.FS, cwd, dir string) *cache.TranspileCache {
+	if dir == "" {
+		return nil
+	}
+	abs, err := modpath.AbsPath(cwd, dir)
+	if err != nil {
+		return nil
+	}
+	return cache.NewTranspileCache(fs, abs)
 }
 
 func loadGraph(ctx context.Context, opts Options, outputs []OutputOptions) (*bundler, []string, error) {
-	roots, err := opts.absRoots()
+	return loadGraphWith(ctx, opts, outputs, nil)
+}
+
+// loadGraphWith loads the graph, reusing what prev transpiled for every module whose text did not change.
+// The walk still starts at the roots and follows each module's recorded dependencies,
+// so the reachable set, and with it everything the outputs contain, comes out as a full build would.
+func loadGraphWith(ctx context.Context, opts Options, outputs []OutputOptions, prev *bundler) (*bundler, []string, error) {
+	cwd := opts.CWD
+	if cwd == "" {
+		// A wasm build has no working directory; the caller supplies CWD there.
+		cwd, _ = os.Getwd()
+	}
+	// Paths are compared as slash-separated vfs paths, so normalize cwd once here.
+	cwd = filepath.ToSlash(cwd)
+	roots, err := opts.absRoots(cwd)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := define.Validate(opts.Define, opts.Drop); err != nil {
+	// An .html entry stands for the modules its tags load, so the pages never reach the module loader.
+	entries, err := expandHTMLEntries(opts.FS, roots)
+	if err != nil {
+		return nil, nil, err
+	}
+	roots = entries.roots
+	rootDir := effectiveRootDir(opts, cwd)
+	if rootDir == "" && len(entries.pages) > 0 {
+		// A page anchors the layout: dist/index.html and dist/main.js, not dist/src/index.html.
+		rootDir = filepath.Dir(entries.pages[0].path)
+	}
+	// Compiling the rules is what validates them, and it is the expensive half of a rewrite,
+	// so the build does it once here and every module is rewritten with the same rewriter.
+	rewriter, err := define.NewRewriter(opts.Define, opts.Drop)
+	if err != nil {
 		return nil, nil, err
 	}
 	outMode, err := normalizeMode(opts.Mode)
-	if err != nil {
-		return nil, nil, err
+	if err != nil && opts.Mode == "" && len(entries.pages) > 0 {
+		// A page only makes sense as a website, so an unset mode resolves to app for one.
+		outMode, err = ModeApp, nil
 	}
-	jsx, err := jsxEmit(opts.JSX)
 	if err != nil {
 		return nil, nil, err
 	}
 	loadFormat := preferredLoadFormat(outputs)
-	if err := validateBuildOutputs(opts, outputs, outMode, roots); err != nil {
+	if err := validateBuildOutputs(outputs, outMode, roots); err != nil {
 		return nil, nil, err
 	}
+	// A page anchors a website, so its output takes the asset layout instead of mirroring source paths.
+	applyWebDefaults(outputs, outMode, len(entries.pages) > 0)
 	entry := roots[0]
 	resolution := core.ModuleKindESNext
 	if loadFormat == FormatCJS {
 		resolution = core.ModuleKindCommonJS
 	}
+	transpileCache := newTranspileCache(opts.FS, cwd, opts.CacheDir)
+	depsCache := newTranspileCache(opts.FS, cwd, opts.DepsCacheDir)
+	compilerOpts := opts.compilerOptions()
+	workers := resolveConcurrency(opts.Concurrency)
+	// A rebuild keeps the trees the last build parsed; a first build starts empty.
+	// A tree is keyed by the module text, so a rewritten module parses once and replaces its old tree.
+	parseCache := &link.ParseCache{}
+	if prev != nil {
+		parseCache = prev.parseCache
+	}
 	b := &bundler{
 		ctx:          ctx,
 		opts:         opts,
-		format:       loadFormat,
+		loadFormat:   loadFormat,
 		outMode:      outMode,
-		jsx:          jsx,
 		mode:         resolution,
-		loading:      map[string]bool{},
-		units:        map[string]*unit{},
-		assets:       map[string]*asset.Unit{},
-		decl:         opts.declaration() && outMode == ModeLib,
-		declMap:      opts.declarationMap() && outMode == ModeLib,
-		sourceMap:    opts.sourceMap(),
-		target:       opts.emitTarget(),
-		compilerOpts: opts.CompilerOptions,
-		cache:        cache.NewTranspileCache(opts.CacheDir),
+		fs:           opts.FS,
+		cwd:          cwd,
+		rootDir:      rootDir,
+		concurrency:  workers,
+		loading:      concurrent.NewMap[string, struct{}](0),
+		units:        concurrent.NewMap[string, *unit](0),
+		assets:       concurrent.NewMap[string, *asset.Unit](0),
+		assetLoads:   concurrent.NewMap[string, *assetLoad](0),
+		inputs:       concurrent.NewMap[string, struct{}](0),
+		sourceMap:    anySourceMap(outputs, compilerOpts),
+		compilerOpts: compilerOpts,
+		cache:        transpileCache,
+		depsCache:    depsCache,
+		pages:        entries.pages,
+		linkCache:    &link.Cache{},
+		parseCache:   parseCache,
+		redefine:     rewriter,
+		prev:         prev,
 	}
-	if b.cache != nil {
-		// The transform settings are fixed for a build, so fingerprint them
-		// once instead of once per module.
-		b.transformKey = transformKeyFor(opts)
+	// Both graph views and the declaration emit are derived from the loaded units alone,
+	// so they are evaluated on first use and read-only afterwards;
+	// an emit stage can ask for them without writing to the bundler.
+	b.graph = graphCache{
+		deps:       sync.OnceValue(b.collectStaticDeps),
+		asyncEdges: sync.OnceValue(b.collectAsyncEdges),
 	}
-	res, err := resolve.New(filepath.Dir(entry), opts.Conditions, resolution, resolve.Config{
+	b.types = sync.OnceValue(b.collectDeclarations)
+	b.walk = newWorkGroup(ctx, workers)
+	if b.walk != nil {
+		b.walk.Context = ctx
+	}
+	res, err := resolve.New(resolve.Config{
 		Alias:           opts.Alias,
 		External:        opts.External,
 		Format:          string(loadFormat),
-		LibBuild:        outMode == ModeLib && !opts.BundleNodeModules,
-		Platform:        resolutionPlatform(opts.Platform, outMode, loadFormat),
+		LibBuild:        outMode == ModeLib && !opts.Bundle,
+		EntryDir:        filepath.Dir(entry),
+		Conditions:      opts.Conditions,
+		Mode:            resolution,
 		CompilerOptions: b.compilerOpts,
 		BaseURL:         opts.BaseURL,
 		ResolveHook:     combineResolveHook(ctx, opts.Plugins, opts.Resolve),
 		OnAsset:         b.onAsset,
+		FS:              b.fs,
+		CWD:             b.cwd,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	b.res = res
 	for _, root := range roots {
-		if err := b.load(root); err != nil {
-			return nil, nil, err
+		var err error
+		if text, inline := entries.inline[root]; inline {
+			err = b.loadVirtual(root, text)
+		} else {
+			err = b.load(root)
 		}
-	}
-	// Plugin transforms already ran per module while loading, so imports they
-	// add are part of the graph. Only the define/drop rewrite is left.
-	for id, unit := range b.units {
-		if unit.asset {
-			continue
-		}
-		rewritten, stages, err := define.ApplyDefineDrop(unit.code, opts.Define, opts.Drop)
 		if err != nil {
-			return nil, nil, err
+			return b, nil, err
 		}
-		unit.code = rewritten
-		if len(stages) > 0 {
-			if unit.verbatim && strings.TrimSpace(unit.jsMap) == "" {
-				// A verbatim module maps line to line; the stages then move it
-				// along with the text they rewrite.
-				unit.jsMap = sourcemap.IdentitySourceMap("", "", unit.source)
-			}
-			// The map describes the code before the rewrite, so each stage
-			// shifts it until it describes the emitted module again.
-			unit.jsMap = remapStages(unit.jsMap, stages)
-			unit.file = nil
-		}
-		b.units[id] = unit
 	}
+	// Join the walk before anything reads the graph:
+	// every module and its dependencies are registered by the time this returns, and b.walk is spent afterwards.
+	if b.walk != nil {
+		err := b.walk.Wait()
+		b.walk = nil
+		if err != nil {
+			// The graph is incomplete, but what it read is still the set of files that matter.
+			return b, nil, err
+		}
+	}
+	// Plugin transforms ran during load, so only the define/drop rewrite remains.
+	if err := b.rewriteDefines(); err != nil {
+		return b, nil, err
+	}
+	// The walk is over, so nothing reads the previous graph again;
+	// dropping it here keeps one graph in memory rather than two.
+	b.prev = nil
 	return b, roots, nil
 }
 
+// rewriteDefines applies the define/drop rewrite, which parses and folds each module on its own,
+// so modules are rewritten on bounded workers. Ids are sorted first,
+// so a sequential build fails in a fixed order and a concurrent one does not depend on map iteration.
+// A module a rebuild reused already went through this pass, so it is skipped rather than rewritten twice.
+func (b *bundler) rewriteDefines() error {
+	var ids []string
+	for id, unit := range b.units.Iterator() {
+		if unit.asset || unit.defined {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return parallel(b.ctx, b.concurrency, len(ids), func(i int) error {
+		id := ids[i]
+		unit := b.unit(id)
+		rewritten, stages, err := b.redefine.Apply(unit.code)
+		if err != nil {
+			return err
+		}
+		next := *unit
+		next.code = rewritten
+		next.defined = true
+		if len(stages) > 0 {
+			if next.verbatim && next.jsMap.IsZero() {
+				// A verbatim module maps line to line, so stages move it with the rewritten text.
+				next.jsMap = sourcemap.IdentitySourceMap("", "", next.source, "", "")
+			}
+			// Each define/drop stage shifts the map until it describes the emitted module again.
+			next.jsMap = remapStages(next.jsMap, stages)
+			next.file = nil
+		}
+		// The loaded unit is replaced rather than edited, so a reader never sees a half-rewritten module.
+		b.units.Set(id, &next)
+		return nil
+	})
+}
+
 // remapStages applies the define/drop edit stages to a module source map.
-func remapStages(mapData string, stages []define.Stage) string {
-	if strings.TrimSpace(mapData) == "" {
+func remapStages(mapData *sourcemap.Map, stages []define.Stage) *sourcemap.Map {
+	if mapData.IsZero() {
 		return mapData
 	}
 	for _, stage := range stages {
@@ -159,11 +260,11 @@ func remapStages(mapData string, stages []define.Stage) string {
 	return mapData
 }
 
-func validateBuildOutputs(opts Options, outputs []OutputOptions, outMode Mode, roots []string) error {
-	if err := validateDepsDir(opts.DepsDir); err != nil {
-		return err
-	}
+func validateBuildOutputs(outputs []OutputOptions, outMode Mode, roots []string) error {
 	for _, out := range outputs {
+		if err := validateDepsDir(out.DepsDir); err != nil {
+			return err
+		}
 		if err := output.ValidateOutputPaths(out.OutFile, out.OutDir); err != nil {
 			return err
 		}
@@ -184,8 +285,7 @@ func validateBuildOutputs(opts Options, outputs []OutputOptions, outMode Mode, r
 	return nil
 }
 
-// validateDepsDir keeps the bundled dependency directory inside the output
-// directory, so it cannot escape it or depend on the current drive.
+// validateDepsDir keeps bundled dependencies inside the output directory.
 func validateDepsDir(depsDir string) error {
 	if depsDir == "" {
 		return nil
@@ -198,43 +298,18 @@ func validateDepsDir(depsDir string) error {
 	return nil
 }
 
-func (b *bundler) emitForFormat(opts Options, out OutputOptions, roots []string) (*Result, error) {
-	prevOpts := b.opts
-	prevFormat := b.format
-	b.opts = withOutput(opts, out)
-	b.opts.Outputs = nil
-	b.format = out.Format
-	defer func() {
-		b.opts = prevOpts
-		b.format = prevFormat
-	}()
-
-	entry := roots[0]
-
+// emit produces one output. Every stage works through the emitter, which owns the mutable state,
+// so the bundler itself is read-only while outputs are produced.
+func (e *emitter) emit(roots []string) (*Result, error) {
 	var result *Result
 	var err error
-	if b.outMode == ModeLib {
-		result, err = b.emitLibrary(entry)
-	} else if b.opts.OutDir != "" {
-		result, err = b.emitSplit(roots)
-	} else {
-		linkFmt := b.format
-		if linkFmt == FormatIIFE || linkFmt == FormatUMD {
-			b.format = FormatCJS
-		}
-		var js string
-		js, err = b.linkModules(modpath.ModuleID(entry), nil)
-		if err != nil {
-			return nil, err
-		}
-		b.format = linkFmt
-		linked := js
-		global := out.Name
-		if global == "" {
-			global = opts.GlobalName
-		}
-		js = wrap.WrapFormat(js, string(linkFmt), global)
-		result, err = b.appResult(entry, js, linked, linkFmt)
+	switch {
+	case e.outMode == ModeLib:
+		result, err = e.emitLibrary(roots[0])
+	case e.output.OutDir != "":
+		result, err = e.emitSplit(roots)
+	default:
+		result, err = e.emitBundle(roots[0])
 	}
 	if err != nil {
 		return nil, err
@@ -243,4 +318,21 @@ func (b *bundler) emitForFormat(opts Options, out OutputOptions, roots []string)
 		result.Manifest = map[string]string{}
 	}
 	return result, nil
+}
+
+// emitBundle links one entry into a single file and wraps it in the requested format.
+// IIFE and UMD link as CommonJS first, since their wrapper supplies the module scope.
+func (e *emitter) emitBundle(entry string) (*Result, error) {
+	emitFmt := e.output.Format
+	linkFmt := emitFmt
+	if linkFmt == FormatIIFE || linkFmt == FormatUMD {
+		linkFmt = FormatCJS
+	}
+	js, linkedMaps, err := e.linkModules(linkContext{format: linkFmt}, modpath.ModuleID(entry), nil)
+	if err != nil {
+		return nil, err
+	}
+	linked := js
+	js = wrap.WrapFormat(js, string(emitFmt), e.output.Name)
+	return e.appResult(entry, js, linked, linkedMaps, emitFmt)
 }

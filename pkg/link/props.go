@@ -1,11 +1,14 @@
 package link
 
 import (
-	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/properpack/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/treeshake"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 
-// scanObjectProps scans only the used property initializers of an object-literal binding.
+// scanObjectProps scans the properties of an object-literal binding that survive:
+// used ones and ones that cannot be pruned. Pruned properties are never read,
+// so their initializers are skipped.
 func (m *esModule) scanObjectProps(mods map[string]*esModule, loc *esLocal) error {
 	if loc == nil || loc.stmt == nil || loc.escapes {
 		return m.scanNode(mods, loc.stmt)
@@ -20,14 +23,12 @@ func (m *esModule) scanObjectProps(mods map[string]*esModule, loc *esLocal) erro
 	}
 	used := objectUsedProps(init, loc.props)
 	for _, prop := range list.Nodes {
-		key, val := objectPropParts(prop)
-		if key == "" || !used[key] {
+		key := objectPropKey(prop)
+		if key != "" && !used[key] && objectPropPrunable(m.src, prop) {
 			continue
 		}
-		if val != nil {
-			if err := m.scanNode(mods, val); err != nil {
-				return err
-			}
+		if err := m.scanNode(mods, prop); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -55,22 +56,24 @@ func objectInitOfLocal(loc *esLocal) *ast.Node {
 	return nil
 }
 
-func objectPropParts(prop *ast.Node) (key string, value *ast.Node) {
+// objectPropKey returns the static property name of an object literal element,
+// or "" when the name is computed or the element is a spread.
+func objectPropKey(prop *ast.Node) string {
 	switch prop.Kind {
 	case ast.KindPropertyAssignment:
-		pa := prop.AsPropertyAssignment()
-		key = propertyKeyText(pa.Name())
-		return key, pa.Initializer
+		return propertyKeyText(prop.AsPropertyAssignment().Name())
 	case ast.KindShorthandPropertyAssignment:
-		sh := prop.AsShorthandPropertyAssignment()
-		if sh.Name() != nil {
-			return sh.Name().Text(), sh.Name()
+		if name := prop.AsShorthandPropertyAssignment().Name(); name != nil {
+			return name.Text()
 		}
 	case ast.KindMethodDeclaration:
-		md := prop.AsMethodDeclaration()
-		return propertyKeyText(md.Name()), prop
+		return propertyKeyText(prop.AsMethodDeclaration().Name())
+	case ast.KindGetAccessor:
+		return propertyKeyText(prop.AsGetAccessorDeclaration().Name())
+	case ast.KindSetAccessor:
+		return propertyKeyText(prop.AsSetAccessorDeclaration().Name())
 	}
-	return "", nil
+	return ""
 }
 
 func propertyKeyText(name *ast.Node) string {
@@ -85,9 +88,24 @@ func propertyKeyText(name *ast.Node) string {
 	}
 }
 
-// objectUsedProps returns the properties of an object literal binding that must
-// stay: the ones callers read, plus the ones its own methods read through
-// `this`. A method reading `this.x` keeps x alive even when no caller names it.
+// objectPropPrunable reports whether an unused property can be removed without dropping runtime work.
+func objectPropPrunable(src string, prop *ast.Node) bool {
+	switch prop.Kind {
+	case ast.KindPropertyAssignment:
+		return treeshake.IsPureExpr(src, prop.AsPropertyAssignment().Initializer)
+	case ast.KindShorthandPropertyAssignment:
+		return true
+	case ast.KindMethodDeclaration, ast.KindGetAccessor, ast.KindSetAccessor:
+		// Defining a method has no effect; its body runs only when called.
+		return true
+	default:
+		// Spread properties and computed keys are not removable.
+		return false
+	}
+}
+
+// objectUsedProps returns properties that must stay:
+// those callers read plus those its methods read via `this`, which keeps a prop alive even when no caller names it.
 func objectUsedProps(init *ast.Node, props map[string]bool) map[string]bool {
 	extra := objectThisProps(init)
 	if len(extra) == 0 {
@@ -103,8 +121,7 @@ func objectUsedProps(init *ast.Node, props map[string]bool) map[string]bool {
 	return merged
 }
 
-// objectThisProps lists the property names the methods of an object literal
-// read through `this`.
+// objectThisProps lists property names an object literal's methods read through `this`.
 func objectThisProps(init *ast.Node) map[string]bool {
 	names := map[string]bool{}
 	if init == nil || init.Kind != ast.KindObjectLiteralExpression {
@@ -139,9 +156,9 @@ func objectThisProps(init *ast.Node) map[string]bool {
 	return names
 }
 
-// objectPropStripEdits removes unused properties from a non-escaping object binding.
-func (m *esModule) objectPropStripEdits(stmt *ast.Node) []jsedit.Edit {
-	var edits []jsedit.Edit
+// objectPropStripEdits removes unused, prunable properties from a non-escaping object binding.
+func (m *esModule) objectPropStripEdits(stmt *ast.Node) []sourcemap.Edit {
+	var edits []sourcemap.Edit
 	for _, loc := range m.locals {
 		if loc.stmt != stmt || loc.escapes || len(loc.props) == 0 {
 			continue
@@ -157,22 +174,20 @@ func (m *esModule) objectPropStripEdits(stmt *ast.Node) []jsedit.Edit {
 		used := objectUsedProps(init, loc.props)
 		nodes := list.Nodes
 		for i, prop := range nodes {
-			key, _ := objectPropParts(prop)
-			if key == "" || used[key] {
+			key := objectPropKey(prop)
+			if key == "" || used[key] || !objectPropPrunable(m.src, prop) {
 				continue
 			}
 			start := prop.Pos()
 			end := prop.End()
 			// Drop trailing comma after previous prop or leading comma before next.
 			if i+1 < len(nodes) {
-				// include whitespace/comma up to next prop
 				end = nodes[i+1].Pos()
 			} else if i > 0 {
-				// include comma after previous prop
 				prevEnd := nodes[i-1].End()
 				start = prevEnd
 			}
-			edits = append(edits, jsedit.Edit{Start: start, End: end})
+			edits = append(edits, sourcemap.Edit{Start: start, End: end})
 		}
 	}
 	return edits

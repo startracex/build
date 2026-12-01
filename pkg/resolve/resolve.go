@@ -5,23 +5,25 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"os"
-	"path/filepath"
-	"slices"
+	"maps"
 	"strings"
+	"sync"
 
-	"github.com/startracex/build/pkg/asset"
-	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/properpack/pkg/asset"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/modpath"
 	"github.com/startracex/tsgo/pkg/collections"
 	"github.com/startracex/tsgo/pkg/core"
 	tsmodule "github.com/startracex/tsgo/pkg/module"
 	"github.com/startracex/tsgo/pkg/tspath"
 	"github.com/startracex/tsgo/pkg/vfs"
 	"github.com/startracex/tsgo/pkg/vfs/osvfs"
+	"github.com/startracex/wangpkg/pkg/concurrent"
+	"github.com/startracex/wangpkg/pkg/pathutil"
 )
 
-// nodeBuiltins are Node's core modules. They stay external so the bundle can
-// import them instead of trying to find a package of the same name.
+// nodeBuiltins are Node's core modules,
+// kept external so the bundle imports them instead of searching for a same-named package.
 var nodeBuiltins = map[string]struct{}{
 	"assert": {}, "assert/strict": {}, "async_hooks": {}, "buffer": {},
 	"child_process": {}, "cluster": {}, "console": {}, "constants": {},
@@ -37,62 +39,33 @@ var nodeBuiltins = map[string]struct{}{
 	"v8": {}, "vm": {}, "wasi": {}, "worker_threads": {}, "zlib": {},
 }
 
-// Platform selects the runtime the JavaScript output is written for. It only
-// steers the package.json "exports" conditions used for the JavaScript graph;
-// declaration emit keeps the tsconfig settings untouched.
-type Platform string
-
-const (
-	// PlatformAuto leaves the choice to the bundler, which picks Browser for a
-	// single-file ESM output and Neutral otherwise.
-	PlatformAuto Platform = ""
-	// PlatformNeutral resolves packages with the conditions the tsconfig
-	// implies.
-	PlatformNeutral Platform = "neutral"
-	// PlatformBrowser resolves packages for a browser. The "node" condition is
-	// left out, so a package cannot select a server build, and "browser" is
-	// matched when a package offers it.
-	PlatformBrowser Platform = "browser"
-	// PlatformNode resolves packages for Node, keeping the "node" condition
-	// that node16 and nodeNext resolution add.
-	PlatformNode Platform = "node"
-)
-
-// ParsePlatform validates a platform name as written on the command line.
-func ParsePlatform(name string) (Platform, error) {
-	switch Platform(strings.TrimSpace(name)) {
-	case PlatformAuto:
-		return PlatformAuto, nil
-	case PlatformNeutral, PlatformBrowser, PlatformNode:
-		return Platform(strings.TrimSpace(name)), nil
-	default:
-		return PlatformAuto, fmt.Errorf("unknown platform %q (want browser, node, or neutral)", name)
-	}
-}
-
 // Config holds resolver options supplied by the bundler.
 type Config struct {
-	Alias    map[string]string
-	External []string
-	Format   string // "esm", "cjs", ...
-	LibBuild bool   // library mode: bare package imports are external
-	// Platform is the runtime the JavaScript output targets. Empty behaves like
-	// PlatformNeutral.
-	Platform Platform
-	// CompilerOptions carries the tsconfig options that change how module
-	// specifiers are resolved: "moduleResolution" and "paths".
+	// Alias maps an import prefix to a path; the longest matching prefix wins.
+	Alias map[string]string
+	// CompilerOptions carries the tsconfig options affecting resolution: "moduleResolution" and "paths".
 	CompilerOptions *core.CompilerOptions
-	// BaseURL stands in for the removed tsconfig "baseUrl" option. TypeScript
-	// 5 resolved bare specifiers against it, so a tsconfig that still uses it
-	// keeps working. It is kept apart from the mappings the user wrote so
-	// library mode still treats bare package imports as external.
-	BaseURL     BaseURLFallback
-	ResolveHook func(importer, spec string) (path string, external bool, ok bool, err error)
-	OnAsset     func(abs string, q asset.Query) error
+	OnAsset         func(abs string, q asset.Query) error
+	ResolveHook     func(importer, spec string) (path string, external bool, ok bool, err error)
+	// FS reads the files the resolver probes. Nil uses the OS file system.
+	FS vfs.FS
+	// Mode is the resolution mode tsgo uses for the import graph.
+	Mode core.ResolutionMode
+	// BaseURL stands in for the removed tsconfig "baseUrl" so bare specifiers still resolve as in TypeScript 5;
+	// it is kept apart from user mappings so library mode treats bare package imports as external.
+	BaseURL BaseURLFallback
+	// CWD resolves relative paths; empty falls back to the process working directory.
+	CWD string
+	// EntryDir is the directory of the entry file. Resolution starts here.
+	EntryDir string
+	Format   string // "esm", "cjs", ...
+	// Conditions are extra package.json "exports" conditions, used as given with no platform-specific condition added.
+	Conditions []string
+	External   []string
+	LibBuild   bool // library mode: bare package imports are external
 }
 
-// BaseURLFallback describes the project root that stands in for the removed
-// tsconfig "baseUrl" option.
+// BaseURLFallback describes the project root standing in for the removed tsconfig "baseUrl" option.
 type BaseURLFallback struct {
 	// Directory is the project root bare specifiers fall back to.
 	Directory tspath.RootedDirectoryPath
@@ -107,11 +80,60 @@ func (f BaseURLFallback) IsZero() bool {
 
 // Resolver resolves import specifiers using tsgo's bundler resolver.
 type Resolver struct {
-	res       *tsmodule.DefaultResolver
-	fs        *realpathFS
-	mode      core.ResolutionMode
-	cfg       Config
+	fs   *realpathFS
+	res  *tsmodule.DefaultResolver
+	mode core.ResolutionMode
+	// externals is written by whichever worker resolves a specifier, so it is guarded.
+	mu        sync.Mutex
 	externals map[string]struct{}
+	cwd       string
+	cfg       Config
+	// compiled memoizes the file-system lookup behind a specifier.
+	// Resolution runs on every worker and a split build asks again for each chunk,
+	// so the same lookup would otherwise repeat.
+	compiled *concurrent.Map[compileKey, compileResult]
+	// requests memoizes a whole resolution. Loading, chunk planning,
+	// and linking each ask for the same import again,
+	// and without a resolve hook the answer depends only on the file system.
+	requests *concurrent.Map[requestKey, requestResult]
+	// packages memoizes the nearest package.json for a package name, which is another directory walk.
+	packages *concurrent.Map[packageKey, packageResult]
+}
+
+// requestKey identifies one resolution request as a caller makes it.
+type requestKey struct {
+	importer string
+	spec     string
+}
+
+type requestResult struct {
+	path     string
+	external bool
+	err      error
+}
+
+// compileKey identifies one compiler resolution:
+// the same specifier from the same importer always reads the same files while a build runs.
+type compileKey struct {
+	importer string
+	spec     string
+}
+
+type compileResult struct {
+	abs      string
+	resolved bool
+	err      error
+}
+
+type packageKey struct {
+	dir  string
+	name string
+}
+
+type packageResult struct {
+	dir  string
+	meta packageMeta
+	ok   bool
 }
 
 type resolutionHost struct {
@@ -123,34 +145,39 @@ func (h resolutionHost) FS() vfs.FS { return h.fs }
 
 func (h resolutionHost) GetCurrentDirectory() tspath.RootedDirectoryPath { return h.dir }
 
-// New constructs a Resolver rooted at entryDir.
-func New(entryDir string, conditions []string, mode core.ResolutionMode, cfg Config) (*Resolver, error) {
-	dir, err := filepath.Abs(entryDir)
+// New constructs a Resolver rooted at Config.EntryDir.
+func New(cfg Config) (*Resolver, error) {
+	dir, err := modpath.AbsPath(cfg.CWD, cfg.EntryDir)
 	if err != nil {
 		return nil, err
 	}
 	rooted := tspath.RootedDirectoryPathFromAbsolute(dir)
-	fs := newRealpathFS(osvfs.FS())
+	base := cfg.FS
+	native := base == nil
+	if native {
+		base = osvfs.FS()
+	}
+	fs := newRealpathFS(base, native)
 	res := tsmodule.NewResolver(tsmodule.ResolverOptions{
 		Host:            resolutionHost{fs: fs, dir: rooted},
-		CompilerOptions: resolutionCompilerOptions(conditions, cfg.Platform, cfg.CompilerOptions, cfg.BaseURL),
+		CompilerOptions: resolutionCompilerOptions(cfg.Conditions, cfg.CompilerOptions, cfg.BaseURL),
 	})
 	return &Resolver{
 		res:       res,
 		fs:        fs,
-		mode:      mode,
+		cwd:       filepath.ToSlash(cfg.CWD),
+		mode:      cfg.Mode,
 		cfg:       cfg,
 		externals: map[string]struct{}{},
+		compiled:  concurrent.NewMap[compileKey, compileResult](0),
+		requests:  concurrent.NewMap[requestKey, requestResult](0),
+		packages:  concurrent.NewMap[packageKey, packageResult](0),
 	}, nil
 }
 
-// resolutionCompilerOptions builds the compiler options used to resolve module
-// specifiers for the JavaScript graph. The tsconfig options that steer
-// resolution are honoured; everything else keeps the bundler defaults.
-//
-// The platform only decides which "exports" conditions are available. It never
-// reaches declaration emit, which keeps the tsconfig settings as written.
-func resolutionCompilerOptions(conditions []string, platform Platform, src *core.CompilerOptions, baseURL BaseURLFallback) *core.CompilerOptions {
+// resolutionCompilerOptions honours tsconfig options that steer resolution and keeps bundler defaults otherwise;
+// Config.Conditions is used as given, with no platform condition added and no change to the resolution kind.
+func resolutionCompilerOptions(conditions []string, src *core.CompilerOptions, baseURL BaseURLFallback) *core.CompilerOptions {
 	opts := &core.CompilerOptions{
 		Module:                     core.ModuleKindESNext,
 		ModuleResolution:           core.ModuleResolutionKindBundler,
@@ -169,30 +196,12 @@ func resolutionCompilerOptions(conditions []string, platform Platform, src *core
 			opts.ModuleResolution = kind
 		}
 	}
-	if platform == PlatformBrowser {
-		// node16 and nodeNext resolution add the "node" condition, and a package
-		// can point that at a server build: Lit maps it to its SSR shims, which
-		// replace customElements in a browser. Bundler resolution leaves the
-		// condition out, and "browser" is matched where a package offers it.
-		opts.ModuleResolution = core.ModuleResolutionKindBundler
-		opts.CustomConditions = appendCondition(opts.CustomConditions, "browser")
-	}
 	return opts
 }
 
-// appendCondition adds a condition unless it is already there.
-func appendCondition(conditions []string, condition string) []string {
-	if slices.Contains(conditions, condition) {
-		return conditions
-	}
-	return append(conditions, condition)
-}
-
-// WithPathsFallback returns the path mappings with the wildcard fallback
-// mapping added. The fallback stands in for the removed "baseUrl" option: it
-// sends every bare specifier to the project root, the way TypeScript 5 did.
-// Mappings the user wrote keep their own priority, so an explicit alias still
-// wins over the fallback.
+// WithPathsFallback adds a "*" mapping standing in for the removed "baseUrl" option,
+// sending bare specifiers to the project root as TypeScript 5 did;
+// user mappings keep priority so explicit aliases still win.
 func WithPathsFallback(paths *collections.OrderedMap[string, []string], baseURL BaseURLFallback, basePath tspath.RootedDirectoryPath) *collections.OrderedMap[string, []string] {
 	if baseURL.IsZero() {
 		return paths
@@ -210,8 +219,7 @@ func WithPathsFallback(paths *collections.OrderedMap[string, []string], baseURL 
 	return result
 }
 
-// RelativeTo returns the path of target relative to basePath. It falls back
-// to the target itself when the two cannot be related.
+// RelativeTo returns target relative to basePath, falling back to target itself when they cannot be related.
 func RelativeTo(target tspath.RootedFilePath, basePath tspath.RootedDirectoryPath, caseSensitivity tspath.CaseSensitivity) string {
 	if basePath == "" {
 		return target.AsString()
@@ -223,9 +231,8 @@ func RelativeTo(target tspath.RootedFilePath, basePath tspath.RootedDirectoryPat
 	return relative.AsString()
 }
 
-// NormalizeModuleResolution maps a tsconfig "moduleResolution" value to the
-// kind tsgo understands. The removed "classic" and "node10" kinds fall back to
-// "bundler", which is what tsgo does for them as well.
+// NormalizeModuleResolution maps a tsconfig "moduleResolution" value to a tsgo kind;
+// removed "classic" and "node10" kinds fall back to "bundler".
 func NormalizeModuleResolution(kind core.ModuleResolutionKind) core.ModuleResolutionKind {
 	switch kind {
 	case core.ModuleResolutionKindNode16, core.ModuleResolutionKindNodeNext, core.ModuleResolutionKindBundler:
@@ -233,15 +240,26 @@ func NormalizeModuleResolution(kind core.ModuleResolutionKind) core.ModuleResolu
 	case core.ModuleResolutionKindUnknown:
 		return core.ModuleResolutionKindBundler
 	default:
-		// "classic" and "node10" were removed in TypeScript 7. Their enum
-		// values are deprecated, so they are matched by the default branch.
+		// "classic" and "node10" were removed in TS7; their deprecated enum values fall into the default branch.
 		return core.ModuleResolutionKindBundler
 	}
 }
 
-// Resolve resolves spec imported from importer to an absolute file path.
+// Resolve returns the absolute file for spec imported by importer, or marks it external when it stays unbundled.
 func (r *Resolver) Resolve(importer, spec string) (resolved string, external bool, err error) {
-	return r.resolveSpec(importer, spec, true)
+	// A resolve hook can answer differently for the same request,
+	// so only a build without one is memoized; the compiler lookup underneath is cached either way.
+	if r.cfg.ResolveHook != nil {
+		return r.resolveSpec(importer, spec, true)
+	}
+	key := requestKey{importer: importer, spec: spec}
+	if cached, ok := r.requests.Get(key); ok {
+		return cached.path, cached.external, cached.err
+	}
+	resolved, external, err = r.resolveSpec(importer, spec, true)
+	// Two workers may resolve one request at once; both read the same files, so either answer stands.
+	r.requests.Set(key, requestResult{path: resolved, external: external, err: err})
+	return resolved, external, err
 }
 
 func (r *Resolver) resolveSpec(importer, spec string, allowModuleField bool) (string, bool, error) {
@@ -254,7 +272,7 @@ func (r *Resolver) resolveSpec(importer, spec string, allowModuleField bool) (st
 			if !filepath.IsAbs(joined) {
 				joined = filepath.Join(filepath.Dir(importer), filepath.FromSlash(specPath))
 			}
-			abs, err := modpath.AbsFile(joined)
+			abs, err := modpath.AbsFile(r.fs, r.cwd, joined)
 			if err == nil {
 				id, err := r.assetResolved(abs, iq)
 				if err != nil {
@@ -278,9 +296,10 @@ func (r *Resolver) resolveSpec(importer, spec string, allowModuleField bool) (st
 				r.NoteExternal(name)
 				return "", true, nil
 			}
-			abs, err := modpath.AbsFile(path)
+			abs, err := modpath.AbsFile(r.fs, r.cwd, path)
 			if err != nil {
-				abs, err = filepath.Abs(filepath.Clean(path))
+				// A hook may name a virtual file the injected FS does not report; keep the cleaned path.
+				abs, err = modpath.AbsPath(r.cwd, path)
 				if err != nil {
 					return "", false, fmt.Errorf("resolve %q from %s: %w", spec, importer, err)
 				}
@@ -292,18 +311,14 @@ func (r *Resolver) resolveSpec(importer, spec string, allowModuleField bool) (st
 			return id, false, nil
 		}
 	}
-	if err := unsupportedSpecifier(specPath); err != nil {
-		return "", false, err
-	}
 	if isExternalSpecifier(specPath) || r.isListedExternal(specPath) {
 		r.NoteExternal(specPath)
 		return "", true, nil
 	}
 	if r.cfg.LibBuild && !r.cfg.BaseURL.IsZero() && !r.matchesPathsAlias(specPath) {
 		if _, _, ok := packageSpecifier(specPath); ok {
-			// Library mode leaves bare package imports external, but the
-			// project root fallback may still point at a local file. Give it
-			// a chance before the specifier is left external.
+			// Library mode leaves bare package imports external, but the project root fallback may point at a local file;
+			// give it a chance first.
 			abs, resolved, err := r.resolveWithCompiler(importer, specPath)
 			if err != nil {
 				return "", false, err
@@ -323,17 +338,22 @@ func (r *Resolver) resolveSpec(importer, spec string, allowModuleField bool) (st
 		r.NoteExternal(specPath)
 		return "", true, nil
 	}
-	if strings.HasPrefix(specPath, ".") || strings.HasPrefix(specPath, "/") {
+	if pathutil.IsPathLike(specPath) {
 		candidate := specPath
 		if !filepath.IsAbs(candidate) {
 			candidate = filepath.Join(filepath.Dir(importer), filepath.FromSlash(specPath))
 		}
-		if abs, err := modpath.AbsFile(candidate); err == nil && (iq.Raw || iq.URL || asset.IsExt(modpath.LowerExt(abs))) {
-			id, err := r.assetResolved(abs, iq)
-			if err != nil {
-				return "", false, err
+		// Only an import that names an asset has to exist on disk here;
+		// everything else goes to the compiler resolver, which probes extensions.
+		// Asking the file system first would stat every relative module import for an answer the extension already gives.
+		if iq.Raw || iq.URL || asset.IsExt(modpath.LowerExt(candidate)) {
+			if abs, err := modpath.AbsFile(r.fs, r.cwd, candidate); err == nil {
+				id, err := r.assetResolved(abs, iq)
+				if err != nil {
+					return "", false, err
+				}
+				return id, false, nil
 			}
-			return id, false, nil
 		}
 	}
 	if allowModuleField && r.cfg.Format == "esm" {
@@ -346,7 +366,7 @@ func (r *Resolver) resolveSpec(importer, spec string, allowModuleField bool) (st
 		return "", false, err
 	}
 	if !resolved {
-		return "", false, fmt.Errorf("cannot resolve %q imported by %s", specPath, importer)
+		return "", false, fmt.Errorf("cannot resolve %q imported by %s%s", specPath, importer, r.missingEntryHint(specPath, importer))
 	}
 	id, err := r.assetResolved(abs, iq)
 	if err != nil {
@@ -369,6 +389,18 @@ func (r *Resolver) assetResolved(abs string, iq asset.Query) (string, error) {
 }
 
 func (r *Resolver) resolveWithCompiler(importer, spec string) (string, bool, error) {
+	key := compileKey{importer: importer, spec: spec}
+	if cached, ok := r.compiled.Get(key); ok {
+		return cached.abs, cached.resolved, cached.err
+	}
+	abs, resolved, err := r.lookupWithCompiler(importer, spec)
+	// Two workers may resolve the same key at once; both read the same files, so either answer stands.
+	r.compiled.Set(key, compileResult{abs: abs, resolved: resolved, err: err})
+	return abs, resolved, err
+}
+
+// lookupWithCompiler asks the TypeScript resolver, which probes candidate files on the real file system.
+func (r *Resolver) lookupWithCompiler(importer, spec string) (string, bool, error) {
 	containing, ok := tspath.TryRootedFilePathFromAbsolute(importer)
 	if !ok {
 		return "", false, fmt.Errorf("invalid importer path %s", importer)
@@ -380,18 +412,14 @@ func (r *Resolver) resolveWithCompiler(importer, spec string) (string, bool, err
 	if resolved == nil || !resolved.IsResolved() {
 		return "", false, nil
 	}
-	// Later reads use this path as the module id, so it must not cross a
-	// reparse point the file system refuses to traverse.
+	// Later reads use this path as the module id, so it must not cross a reparse point the file system refuses to traverse.
 	raw := r.fs.realNative(filepath.FromSlash(resolved.ResolvedFileName.AsString()))
-	abs, err := modpath.AbsFile(raw)
+	abs, err := modpath.AbsFile(r.fs, r.cwd, raw)
 	if err != nil {
 		return "", false, fmt.Errorf("cannot resolve %q imported by %s: %w", spec, importer, err)
 	}
 	if strings.HasSuffix(strings.ToLower(abs), ".d.ts") {
 		return "", false, fmt.Errorf("%q imported by %s resolved to declaration file %s", spec, importer, abs)
-	}
-	if err := unsupportedSpecifier(abs); err != nil {
-		return "", false, err
 	}
 	return abs, true, nil
 }
@@ -401,7 +429,7 @@ func (r *Resolver) preferModuleField(importer, spec string) (string, bool, error
 	if !ok || sub != "" {
 		return "", false, nil
 	}
-	dir, meta, ok := findPackageMeta(importer, name)
+	dir, meta, ok := r.findPackageMetaAt(filepath.Dir(importer), name)
 	if !ok || meta.hasExports() || meta.Module == "" {
 		return "", false, nil
 	}
@@ -416,8 +444,10 @@ func (r *Resolver) preferModuleField(importer, spec string) (string, bool, error
 	return chosen, true, nil
 }
 
-// NoteExternal records a specifier as external.
+// NoteExternal records a specifier as external. Resolution runs on several workers, so the set is guarded.
 func (r *Resolver) NoteExternal(spec string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.externals == nil {
 		r.externals = map[string]struct{}{}
 	}
@@ -433,8 +463,7 @@ func (r *Resolver) IsUserExternal(spec string) bool {
 		return true
 	}
 	if r.cfg.LibBuild {
-		// A tsconfig "paths" alias points at a local file, so it is not a
-		// package import and stays in the bundle.
+		// A tsconfig "paths" alias points at a local file, so it is not a package import and stays in the bundle.
 		if r.matchesPathsAlias(spec) {
 			return false
 		}
@@ -457,8 +486,8 @@ func (r *Resolver) isListedExternal(spec string) bool {
 	return false
 }
 
-// matchesPathsAlias reports whether spec matches one of the tsconfig "paths"
-// patterns. Such a specifier resolves to a local file instead of a package.
+// matchesPathsAlias reports whether spec matches a tsconfig "paths" pattern,
+// resolving to a local file instead of a package.
 func (r *Resolver) matchesPathsAlias(spec string) bool {
 	if r.cfg.CompilerOptions == nil {
 		return false
@@ -475,8 +504,7 @@ func (r *Resolver) matchesPathsAlias(spec string) bool {
 	return false
 }
 
-// matchPathPattern reports whether spec matches a tsconfig "paths" pattern.
-// A pattern holds at most one "*" wildcard.
+// matchPathPattern reports whether spec matches a tsconfig "paths" pattern holding at most one "*" wildcard.
 func matchPathPattern(pattern, spec string) bool {
 	before, after, ok := strings.Cut(pattern, "*")
 	if !ok {
@@ -489,9 +517,13 @@ func matchPathPattern(pattern, spec string) bool {
 	return len(spec) >= len(prefix)+len(suffix)
 }
 
-// Externals returns specifiers marked external during resolution.
+// Externals returns a copy of the specifiers marked external during resolution.
 func (r *Resolver) Externals() map[string]struct{} {
-	return r.externals
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[string]struct{}, len(r.externals))
+	maps.Copy(out, r.externals)
+	return out
 }
 
 func applyAlias(alias map[string]string, spec string) (string, bool) {
@@ -525,7 +557,7 @@ func applyAlias(alias map[string]string, spec string) (string, bool) {
 	return val + "/" + rest, true
 }
 
-// ExportConditions builds CustomConditions for tsgo resolution.
+// ExportConditions builds CustomConditions for tsgo resolution, which applies import, require, and default itself.
 func ExportConditions(extra []string) []string {
 	out := []string{"module"}
 	seen := map[string]bool{"module": true, "import": true, "require": true, "default": true}
@@ -547,15 +579,18 @@ func isExternalSpecifier(spec string) bool {
 	return ok
 }
 
-// isPackageFile reports whether path points into a package folder, so it
-// belongs to a dependency rather than to the project itself.
+// isPackageFile reports whether path points into a package folder, i.e. a dependency rather than the project itself.
 func isPackageFile(path string) bool {
 	_, ok := modpath.NodeModulesRel(path)
 	return ok
 }
 
 func packageSpecifier(spec string) (name, sub string, ok bool) {
-	if spec == "" || strings.HasPrefix(spec, ".") || strings.HasPrefix(spec, "/") || strings.HasPrefix(spec, "node:") {
+	// A path or a builtin names something other than an installed package.
+	if spec == "" || pathutil.IsPathLike(spec) || strings.HasPrefix(spec, "node:") {
+		return "", "", false
+	}
+	if strings.HasPrefix(spec, "#") {
 		return "", "", false
 	}
 	if strings.Contains(spec, ":") {
@@ -577,6 +612,73 @@ func packageSpecifier(spec string) (name, sub string, ok bool) {
 type packageMeta struct {
 	Exports jsontext.Value `json:"exports"`
 	Module  string         `json:"module"`
+	Main    string         `json:"main"`
+}
+
+// entryTarget returns the file a package publishes for its root specifier.
+// It reads the "." export under the import/default conditions, then "module", then "main".
+func (m packageMeta) entryTarget() string {
+	if m.hasExports() {
+		var value any
+		if json.Unmarshal(m.Exports, &value) == nil {
+			if target := exportTarget(value, true); target != "" {
+				return target
+			}
+		}
+	}
+	if m.Module != "" {
+		return m.Module
+	}
+	return m.Main
+}
+
+// exportTarget walks an "exports" value for the root target. root is true only at the top,
+// where a "." key holds the subpath map that would otherwise be mistaken for a condition.
+func exportTarget(value any, root bool) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case []any:
+		for _, item := range v {
+			if target := exportTarget(item, false); target != "" {
+				return target
+			}
+		}
+	case map[string]any:
+		if root {
+			if sub, ok := v["."]; ok {
+				return exportTarget(sub, false)
+			}
+		}
+		for _, condition := range []string{"import", "module", "default", "require"} {
+			if next, ok := v[condition]; ok {
+				return exportTarget(next, false)
+			}
+		}
+	}
+	return ""
+}
+
+// missingEntryHint explains the usual cause of a bare specifier that does not resolve:
+// the package is installed, but the file its exports or main field names is not,
+// as with a workspace package whose build output has not been produced yet.
+func (r *Resolver) missingEntryHint(spec, importer string) string {
+	name, _, ok := packageSpecifier(spec)
+	if !ok {
+		return ""
+	}
+	dir, meta, ok := r.findPackageMetaAt(filepath.Dir(importer), name)
+	if !ok {
+		return ""
+	}
+	target := meta.entryTarget()
+	if target == "" {
+		return ""
+	}
+	if _, err := modpath.ReadFile(r.fs, filepath.Join(dir, filepath.FromSlash(target))); err == nil {
+		return ""
+	}
+	return fmt.Sprintf(" (%s publishes %q, which does not exist; build the package first)", name, target)
 }
 
 func (m packageMeta) hasExports() bool {
@@ -584,26 +686,33 @@ func (m packageMeta) hasExports() bool {
 	return len(body) > 0 && !bytes.Equal(body, []byte("null")) && !bytes.Equal(body, []byte("false"))
 }
 
-func findPackageMeta(importer, name string) (string, packageMeta, bool) {
-	dir := filepath.Dir(importer)
-	for {
-		pkgJSON := filepath.Join(dir, "node_modules", filepath.FromSlash(name), "package.json")
-		raw, err := os.ReadFile(pkgJSON)
-		if err == nil {
-			var meta packageMeta
-			if json.Unmarshal(raw, &meta) != nil {
-				return "", packageMeta{}, false
-			}
-			return filepath.Dir(pkgJSON), meta, true
+func findPackageMeta(fs vfs.FS, dir, name string) (string, packageMeta, bool) {
+	// UpDir yields dir and every directory above it, which is the order a package lookup searches.
+	for current := range pathutil.UpDir(dir, filepath.Dir) {
+		pkgJSON := filepath.Join(current, "node_modules", filepath.FromSlash(name), "package.json")
+		raw, err := modpath.ReadFile(fs, pkgJSON)
+		if err != nil {
+			continue
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
+		var meta packageMeta
+		if json.Unmarshal(raw, &meta) != nil {
 			return "", packageMeta{}, false
 		}
-		dir = parent
+		return filepath.Dir(pkgJSON), meta, true
 	}
+	return "", packageMeta{}, false
 }
 
-func unsupportedSpecifier(spec string) error {
-	return nil
+// findPackageMetaAt memoizes the package lookup for one directory and package name.
+// The walk reads a package.json per ancestor, and every specifier of a package repeats it.
+func (r *Resolver) findPackageMetaAt(dir, name string) (string, packageMeta, bool) {
+	key := packageKey{dir: dir, name: name}
+	if cached, ok := r.packages.Get(key); ok {
+		return cached.dir, cached.meta, cached.ok
+	}
+	gotDir, meta, ok := findPackageMeta(r.fs, dir, name)
+	r.packages.Set(key, packageResult{dir: gotDir, meta: meta, ok: ok})
+	return gotDir, meta, ok
 }
+
+// applyAlias resolves a specifier against the Alias map, preferring the longest matching prefix.

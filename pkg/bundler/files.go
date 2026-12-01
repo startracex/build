@@ -2,15 +2,16 @@ package bundler
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
-	"github.com/startracex/build/pkg/jsedit"
-	"github.com/startracex/build/pkg/modpath"
-	"github.com/startracex/build/pkg/sourcemap"
-	"github.com/startracex/build/pkg/wrap"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/jsedit"
+	"github.com/startracex/properpack/pkg/modpath"
+	"github.com/startracex/properpack/pkg/output"
+	"github.com/startracex/properpack/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/transform"
+	"github.com/startracex/properpack/pkg/wrap"
 	"github.com/startracex/tsgo/pkg/core"
-	"github.com/startracex/tsgo/pkg/transpile"
 )
 
 func normalizeMode(mode Mode) (Mode, error) {
@@ -24,23 +25,18 @@ func normalizeMode(mode Mode) (Mode, error) {
 	}
 }
 
-func (o Options) declaration() bool {
-	return o.Declaration != nil && *o.Declaration
-}
-
-func (o Options) declarationMap() bool {
-	return o.declaration() && o.DeclarationMap != nil && *o.DeclarationMap
-}
-
-func (o Options) sourceMap() bool {
-	return o.SourceMap != nil && *o.SourceMap
-}
-
-func (o Options) emitTarget() core.ScriptTarget {
-	if o.Target != core.ScriptTargetNone {
-		return o.Target
+func (o Options) compilerOptions() *core.CompilerOptions {
+	opts := &core.CompilerOptions{}
+	if o.CompilerOptions != nil {
+		opts = o.CompilerOptions.Clone()
 	}
-	return core.ScriptTargetESNext
+	if opts.Target == core.ScriptTargetNone {
+		opts.Target = core.ScriptTargetESNext
+	}
+	if opts.Jsx == core.JsxEmitNone {
+		opts.Jsx = core.JsxEmitReact
+	}
+	return opts
 }
 
 func (b *bundler) declarationText(path, src string) (string, error) {
@@ -48,21 +44,17 @@ func (b *bundler) declarationText(path, src string) (string, error) {
 	// A declaration file carries no implementation, so it never needs a helper.
 	opts.ImportHelpers = core.TSFalse
 	opts.NoEmitHelpers = core.TSFalse
-	out := transpile.TranspileDeclaration(b.ctx, src, transpile.Options{
-		FileName:          filepath.Base(path),
-		CompilerOptions:   opts,
-		ReportDiagnostics: true,
-	})
-	if out == nil {
-		return "", fmt.Errorf("%s: declaration emit canceled", path)
+	out, diags, err := transform.Declarations(b.ctx, path, src, opts)
+	if err != nil {
+		return "", err
 	}
-	text := jsedit.StripSourceMappingComment(out.OutputText)
+	text := out.Declaration
 	if strings.TrimSpace(text) == "" {
-		if isJavaScriptSource(path) {
-			if err := errorFromSyntaxDiagnostics(path, src, out.Diagnostics); err != nil {
+		if modpath.IsJavaScriptSource(path) {
+			if err := errorFromSyntaxDiagnostics(path, src, diags); err != nil {
 				return "", err
 			}
-		} else if err := errorFromDiagnostics(path, src, out.Diagnostics); err != nil {
+		} else if err := errorFromDiagnostics(path, src, diags); err != nil {
 			return "", err
 		}
 		return "", nil
@@ -70,30 +62,41 @@ func (b *bundler) declarationText(path, src string) (string, error) {
 	return text, nil
 }
 
-func (b *bundler) appResult(entry, js, linked string, emitFmt Format) (*Result, error) {
-	jsName := b.opts.OutFile
+func (b *emitter) appResult(entry, js, linked string, linkedMaps map[string]*sourcemap.Map, emitFmt Format) (*Result, error) {
+	jsName := b.output.OutFile
 	if jsName == "" {
 		jsName = "bundle.js"
 	}
-	if b.opts.NameTemplate != "" {
+	if b.output.NameTemplate != "" {
 		name := modpath.BaseStem(entry)
 		hash := ""
-		if HasHashPlaceholder(b.opts.NameTemplate) {
-			hash = ContentHash(js)
+		if output.HasHashPlaceholder(b.output.NameTemplate) {
+			hash = output.ContentHash(js)
 		}
-		jsName = RenderEntryFileName(b.opts.NameTemplate, name, name, emitFmt, hash)
+		ext := modpath.Ext(jsName)
+		if ext == "" {
+			ext = ".js"
+		}
+		jsName = output.RenderFileName(b.output.NameTemplate, output.FileNameParts{
+			Name:   name,
+			Path:   name,
+			Ext:    ext,
+			Type:   "entry",
+			Format: string(emitFmt),
+			Hash:   hash,
+		})
 	}
 	b.sources[filepath.ToSlash(filepath.FromSlash(entry))] = jsName
-	if b.sourceMap {
-		js = strings.TrimRight(js, "\n") + "\n//# sourceMappingURL=" + filepath.Base(jsName) + ".map\n"
+	if b.output.sourceMap(b.compilerOpts) {
+		js = jsedit.AppendSourceMappingURL(js, filepath.Base(jsName)+".map")
 	}
 	files := []Output{{Path: jsName, Data: js}}
-	if b.sourceMap {
+	if b.output.sourceMap(b.compilerOpts) {
 		linkSrc := linked
 		if linkSrc == "" {
 			linkSrc = js
 		}
-		mapData := b.composeAppSourceMap(linkSrc, filepath.Base(jsName))
+		mapData := b.composeAppSourceMap(linkSrc, filepath.Base(jsName), linkedMaps)
 		if emitFmt == FormatIIFE || emitFmt == FormatUMD {
 			if n := sourcemap.LinesBeforeSourceComment(js); n > 0 {
 				mapData = sourcemap.OffsetLines(mapData, n)
@@ -102,9 +105,43 @@ func (b *bundler) appResult(entry, js, linked string, emitFmt Format) (*Result, 
 				mapData = sourcemap.OffsetColumns(mapData, indent)
 			}
 		}
-		files = append(files, Output{Path: jsName + ".map", Data: mapData})
+		files = append(files, Output{Path: jsName + ".map", Data: mapData.JSON()})
 	}
 	return &Result{Files: files, entry: js}, nil
 }
 
-func isJavaScriptOutput(path string) bool { return modpath.IsJavaScriptOutput(path) }
+// composeAppSourceMap composes the emitted text back to its sources.
+// linkedMaps is the result of the link that produced js,
+// passed in rather than read from the emitter so callers can compose while another chunk is still linking.
+func (b *emitter) composeAppSourceMap(js, file string, linkedMaps map[string]*sourcemap.Map) *sourcemap.Map {
+	var paths []string
+	for id := range b.units.Iterator() {
+		paths = append(paths, filepath.FromSlash(id))
+	}
+	root := ""
+	if b.rootDir != "" {
+		root = b.rootDir
+	} else {
+		root = modpath.DisplayRoot(b.cwd, paths)
+	}
+	var mods []sourcemap.ModuleMap
+	for id, unit := range b.units.Iterator() {
+		if unit.asset {
+			continue
+		}
+		abs := filepath.FromSlash(id)
+		display := modpath.DisplayRel(root, abs)
+		jsMap := unit.jsMap
+		if linkedMaps != nil {
+			if remapped, ok := linkedMaps[id]; ok && !remapped.IsZero() {
+				jsMap = remapped
+			}
+		}
+		mods = append(mods, sourcemap.ModuleMap{
+			Display:  display,
+			Original: unit.source,
+			JSMap:    jsMap,
+		})
+	}
+	return sourcemap.ComposeLinked(b.fs, js, file, mods)
+}
