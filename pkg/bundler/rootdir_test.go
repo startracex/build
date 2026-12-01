@@ -9,7 +9,7 @@ import (
 	"github.com/startracex/tsgo/pkg/tspath"
 )
 
-// TestRootDirFromCompilerOptions checks that library builds apply tsconfig rootDir without cmd/build.
+// TestRootDirFromCompilerOptions checks that library builds apply tsconfig rootDir without cmd/ppk.
 func TestRootDirFromCompilerOptions(t *testing.T) {
 	dir := t.TempDir()
 	sourceDir := filepath.Join(dir, "src")

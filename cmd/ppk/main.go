@@ -13,15 +13,15 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	"github.com/startracex/build/pkg/asset"
-	"github.com/startracex/build/pkg/bundler"
+	"github.com/startracex/properpack/pkg/asset"
+	"github.com/startracex/properpack/pkg/bundler"
 	"github.com/startracex/tsgo/pkg/core"
 	"github.com/urfave/cli/v2"
 )
 
 func main() {
 	if err := run(os.Args[1:], os.Stderr, os.Stdout); err != nil {
-		fmt.Fprintf(os.Stderr, "build: %s\n", err)
+		fmt.Fprintf(os.Stderr, "ppk: %s\n", err)
 		os.Exit(1)
 	}
 }
@@ -34,7 +34,7 @@ func run(args []string, stderr, stdout io.Writer) error {
 		stdout = io.Discard
 	}
 	app := &cli.App{
-		Name:  "build",
+		Name:  "ppk",
 		Usage: "Bundle JavaScript and TypeScript",
 		Description: "With no output path, build reads tsconfig.json and emits one file per module.\n" +
 			"   --out-file writes bundles for a single entry; --out-dir writes per-module or split output.\n" +
@@ -144,16 +144,16 @@ func warnIgnoredFlags(c *cli.Context, opts *bundler.Options, out bundler.OutputO
 		return
 	}
 	if opts.Bundle {
-		fmt.Fprintln(c.App.ErrWriter, "build: warning: --bundle has no effect in app mode, package imports are bundled already")
+		fmt.Fprintln(c.App.ErrWriter, "ppk: warning: --bundle has no effect in app mode, package imports are bundled already")
 	}
 	if out.DepsDir != "" {
-		fmt.Fprintln(c.App.ErrWriter, "build: warning: --deps-dir has no effect in app mode, packages are inlined into the bundle")
+		fmt.Fprintln(c.App.ErrWriter, "ppk: warning: --deps-dir has no effect in app mode, packages are inlined into the bundle")
 	}
 	switch {
 	case c.IsSet("dts"):
-		fmt.Fprintln(c.App.ErrWriter, "build: warning: --dts has no effect in app mode, app output has no declarations")
+		fmt.Fprintln(c.App.ErrWriter, "ppk: warning: --dts has no effect in app mode, app output has no declarations")
 	case declaration:
-		fmt.Fprintln(c.App.ErrWriter, "build: warning: tsconfig declaration is ignored in app mode, app output has no declarations")
+		fmt.Fprintln(c.App.ErrWriter, "ppk: warning: tsconfig declaration is ignored in app mode, app output has no declarations")
 	}
 }
 
@@ -399,7 +399,7 @@ func watchBuild(ctx context.Context, opts bundler.Options, write bundler.OutputW
 				return nil
 			}
 			failed = true
-			fmt.Fprintf(log, "build: %s\n", err)
+			fmt.Fprintf(log, "ppk: %s\n", err)
 			return nil
 		}
 		failed = false
@@ -446,7 +446,7 @@ func watchBuild(ctx context.Context, opts bundler.Options, write bundler.OutputW
 			if !ok {
 				return nil
 			}
-			fmt.Fprintf(log, "build: watch: %s\n", err)
+			fmt.Fprintf(log, "ppk: watch: %s\n", err)
 		case <-delay.C:
 			if err := rebuild(); err != nil {
 				return err
@@ -504,7 +504,7 @@ func syncDirs(watcher *fsnotify.Watcher, watched map[string]bool, errWriter io.W
 			continue
 		}
 		if err := watcher.Add(dir); err != nil {
-			fmt.Fprintf(errWriter, "build: watch %s: %s\n", dir, err)
+			fmt.Fprintf(errWriter, "ppk: watch %s: %s\n", dir, err)
 			continue
 		}
 		watched[dir] = true

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/startracex/build/pkg/compileropts"
+	"github.com/startracex/properpack/pkg/compileropts"
 )
 
 func TestTransformEmitsMaps(t *testing.T) {

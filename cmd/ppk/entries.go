@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/startracex/build/pkg/asset"
-	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/properpack/pkg/asset"
+	"github.com/startracex/properpack/pkg/modpath"
 	"github.com/startracex/wangpkg/pkg/glob"
 )
 

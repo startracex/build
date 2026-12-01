@@ -3,8 +3,8 @@ package bundler
 import (
 	"fmt"
 
-	"github.com/startracex/build/pkg/link"
-	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/link"
+	"github.com/startracex/properpack/pkg/sourcemap"
 )
 
 type linkResolver struct{ b *emitter }

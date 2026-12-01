@@ -5,7 +5,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/startracex/build/pkg/filepath"
+	"github.com/startracex/properpack/pkg/filepath"
 	"github.com/startracex/tsgo/pkg/tspath"
 	"github.com/startracex/tsgo/pkg/vfs"
 )

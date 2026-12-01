@@ -9,9 +9,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/startracex/build/pkg/asset"
-	"github.com/startracex/build/pkg/filepath"
-	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/properpack/pkg/asset"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/modpath"
 	"github.com/startracex/tsgo/pkg/collections"
 	"github.com/startracex/tsgo/pkg/core"
 	tsmodule "github.com/startracex/tsgo/pkg/module"

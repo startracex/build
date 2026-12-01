@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	"github.com/startracex/build/pkg/bundler"
+	"github.com/startracex/properpack/pkg/bundler"
 	"github.com/urfave/cli/v2"
 )
 

@@ -42,7 +42,7 @@ export function createRuntime(): Promise<Bridge> {
     // go.run stays pending: this program waits for bridge calls.
     void go.run(module.instance);
 
-    const api = globals["@startracex/build"] as Bridge | undefined;
+    const api = globals["@startracex/properpack"] as Bridge | undefined;
     if (!api || typeof api.build !== "function") {
       throw new Error("build-wasm: the module did not export its JS bridge");
     }

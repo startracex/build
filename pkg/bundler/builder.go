@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/startracex/build/pkg/plugin"
+	"github.com/startracex/properpack/pkg/plugin"
 )
 
 // Builder keeps one configuration and the graph its last build produced,

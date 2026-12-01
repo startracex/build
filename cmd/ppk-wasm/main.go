@@ -9,12 +9,12 @@ import (
 	"syscall/js"
 	"time"
 
-	"github.com/startracex/build/pkg/bundler"
-	"github.com/startracex/build/pkg/compileropts"
-	"github.com/startracex/build/pkg/minify"
-	"github.com/startracex/build/pkg/plugin"
-	"github.com/startracex/build/pkg/sourcemap"
-	"github.com/startracex/build/pkg/transform"
+	"github.com/startracex/properpack/pkg/bundler"
+	"github.com/startracex/properpack/pkg/compileropts"
+	"github.com/startracex/properpack/pkg/minify"
+	"github.com/startracex/properpack/pkg/plugin"
+	"github.com/startracex/properpack/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/transform"
 	"github.com/startracex/tsgo/pkg/core"
 	"github.com/startracex/tsgo/pkg/tspath"
 	"github.com/startracex/tsgo/pkg/vfs"
@@ -381,7 +381,7 @@ func runJSInitHooks(value js.Value) (js.Value, error) {
 			continue
 		}
 		if next.Type() != js.TypeObject {
-			return value, fmt.Errorf("build: plugin init must return an options object or nothing")
+			return value, fmt.Errorf("ppk: plugin init must return an options object or nothing")
 		}
 		value = next
 	}
@@ -391,11 +391,11 @@ func runJSInitHooks(value js.Value) (js.Value, error) {
 func buildFunc(_ js.Value, args []js.Value) (out any) {
 	defer func() {
 		if r := recover(); r != nil {
-			out = map[string]any{"error": fmt.Sprintf("build: %v", r)}
+			out = map[string]any{"error": fmt.Sprintf("ppk: %v", r)}
 		}
 	}()
 	if len(args) == 0 || args[0].IsUndefined() || args[0].IsNull() {
-		return map[string]any{"error": "build: missing options"}
+		return map[string]any{"error": "ppk: missing options"}
 	}
 	input, err := runJSInitHooks(args[0])
 	if err != nil {
@@ -499,7 +499,7 @@ func minifyFunc(_ js.Value, args []js.Value) (out any) {
 }
 
 func main() {
-	js.Global().Set("@startracex/build", map[string]any{
+	js.Global().Set("@startracex/properpack", map[string]any{
 		"build":     js.FuncOf(buildFunc),
 		"transform": js.FuncOf(transformFunc),
 		"minify":    js.FuncOf(minifyFunc),

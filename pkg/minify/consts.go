@@ -1,8 +1,8 @@
 package minify
 
 import (
-	"github.com/startracex/build/pkg/jsedit"
-	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/jsedit"
+	"github.com/startracex/properpack/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 

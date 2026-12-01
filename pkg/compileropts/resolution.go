@@ -1,7 +1,7 @@
 package compileropts
 
 import (
-	"github.com/startracex/build/pkg/resolve"
+	"github.com/startracex/properpack/pkg/resolve"
 	"github.com/startracex/tsgo/pkg/collections"
 	"github.com/startracex/tsgo/pkg/core"
 	"github.com/startracex/tsgo/pkg/tspath"

@@ -1,5 +1,5 @@
 {
-  "name": "@startracex/build",
+  "name": "@startracex/properpack",
   "version": "0.1.0",
   "description": "A TypeScript and JavaScript bundler compiled to WebAssembly, with a JavaScript file-system bridge",
   "type": "module",

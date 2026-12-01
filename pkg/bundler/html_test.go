@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/startracex/build/pkg/plugin"
+	"github.com/startracex/properpack/pkg/plugin"
 )
 
 // pageFiles maps output base names to their text so a test can assert on either.

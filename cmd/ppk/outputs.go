@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/startracex/build/pkg/bundler"
-	"github.com/startracex/build/pkg/output"
+	"github.com/startracex/properpack/pkg/bundler"
+	"github.com/startracex/properpack/pkg/output"
 )
 
 type outputMode string

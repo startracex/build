@@ -1,24 +1,24 @@
-# build
+# properpack
 
-A bundler for JavaScript and TypeScript. It resolves imports the way a project does, transpiles with [tsgo](https://github.com/startracex/tsgo), and emits ESM, CJS, IIFE, or UMD. Source maps and declarations follow `tsconfig.json`, off unless enabled. Library: `pkg/bundler`. CLI: `cmd/build`.
+A bundler for JavaScript and TypeScript. It resolves imports the way a project does, transpiles with [tsgo](https://github.com/startracex/tsgo), and emits ESM, CJS, IIFE, or UMD. Source maps and declarations follow `tsconfig.json`, off unless enabled. Library: `pkg/bundler`. CLI: `cmd/ppk`.
 
 ## Install
 
 Requires Go 1.27 or newer.
 
 ```bash
-GOPROXY=direct go install github.com/startracex/build/cmd/build@latest
+GOPROXY=direct go install github.com/startracex/properpack/cmd/ppk@latest
 ```
 
 ## Usage
 
-With no arguments, `build` reads `tsconfig.json` like `tsc`. `-p` takes that file or its directory. Flags may appear before or after entries.
+With no arguments, `ppk` reads `tsconfig.json` like `tsc`. `-p` takes that file or its directory. Flags may appear before or after entries.
 
 ```bash
-build                                             # tsconfig.json, one file per module
-build -o dist/app.mjs src/index.ts                # one bundle
-build -o dist/index.js --format esm --format cjs src/index.ts
-build --out-dir dist --mode app src/index.ts      # one bundle per entry, with chunks
+ppk                                               # tsconfig.json, one file per module
+ppk -o dist/app.mjs src/index.ts                # one bundle
+ppk -o dist/index.js --format esm --format cjs src/index.ts
+ppk --out-dir dist --mode app src/index.ts      # one bundle per entry, with chunks
 ```
 
 `--mode` chooses the layout:

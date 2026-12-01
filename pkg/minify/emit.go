@@ -8,8 +8,8 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/startracex/build/pkg/jsedit"
-	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/jsedit"
+	"github.com/startracex/properpack/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/ast"
 	"github.com/startracex/tsgo/pkg/core"
 	"github.com/startracex/tsgo/pkg/scanner"

@@ -1,4 +1,4 @@
-// Builds the npm package: the Go wasm bridge and ESM modules with declarations emitted from npm/src by cmd/build.
+// Builds the npm package: the Go wasm bridge and ESM modules with declarations emitted from npm/src by cmd/ppk.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -23,13 +23,13 @@ function run(command, args, options = {}) {
 mkdirSync(out, { recursive: true });
 
 run("go", ["build", "-trimpath", "-ldflags", "-s -w", "-o", join(out, "main.wasm"), "."], {
-  cwd: join(root, "cmd", "build-wasm"),
+  cwd: join(root, "cmd", "ppk-wasm"),
   env: { GOOS: "js", GOARCH: "wasm" },
 });
 const goroot = spawnSync("go", ["env", "GOROOT"], { encoding: "utf8" }).stdout.trim();
 copyFileSync(join(goroot, "lib", "wasm", "wasm_exec.js"), join(out, "wasm_exec.js"));
 
-run("go", ["run", "./cmd/build", "-p", join(npm, "tsconfig.json"), "-d", out, join(npm, "src")], {
+run("go", ["run", "./cmd/ppk", "-p", join(npm, "tsconfig.json"), "-d", out, join(npm, "src")], {
   cwd: root,
 });
 

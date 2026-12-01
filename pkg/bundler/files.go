@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/startracex/build/pkg/filepath"
-	"github.com/startracex/build/pkg/jsedit"
-	"github.com/startracex/build/pkg/modpath"
-	"github.com/startracex/build/pkg/output"
-	"github.com/startracex/build/pkg/sourcemap"
-	"github.com/startracex/build/pkg/transform"
-	"github.com/startracex/build/pkg/wrap"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/jsedit"
+	"github.com/startracex/properpack/pkg/modpath"
+	"github.com/startracex/properpack/pkg/output"
+	"github.com/startracex/properpack/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/transform"
+	"github.com/startracex/properpack/pkg/wrap"
 	"github.com/startracex/tsgo/pkg/core"
 )
 

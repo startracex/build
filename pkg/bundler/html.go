@@ -5,13 +5,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/startracex/build/pkg/asset"
-	"github.com/startracex/build/pkg/css"
-	"github.com/startracex/build/pkg/filepath"
-	"github.com/startracex/build/pkg/htmlscan"
-	"github.com/startracex/build/pkg/modpath"
-	"github.com/startracex/build/pkg/output"
-	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/asset"
+	"github.com/startracex/properpack/pkg/css"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/htmlscan"
+	"github.com/startracex/properpack/pkg/modpath"
+	"github.com/startracex/properpack/pkg/output"
+	"github.com/startracex/properpack/pkg/sourcemap"
 	"github.com/startracex/tsgo/pkg/vfs"
 )
 

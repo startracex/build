@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/sourcemap"
 )
 
 // sanitizeEdits sorts edits and drops any that overlap an earlier one. A pruned declaration can contain rename edits;

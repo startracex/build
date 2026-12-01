@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/startracex/build/pkg/plugin"
-	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/plugin"
+	"github.com/startracex/properpack/pkg/sourcemap"
 )
 
 // nodeRun imports bundlePath from a check script and returns its combined output.

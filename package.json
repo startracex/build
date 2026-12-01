@@ -1,5 +1,5 @@
 {
-  "name": "build",
+  "name": "properpack",
   "version": "1.0.0",
   "type": "module",
   "devDependencies": {

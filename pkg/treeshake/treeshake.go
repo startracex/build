@@ -5,8 +5,8 @@ import (
 	"path"
 	"strings"
 
-	"github.com/startracex/build/pkg/filepath"
-	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/modpath"
 	"github.com/startracex/tsgo/pkg/ast"
 	"github.com/startracex/tsgo/pkg/scanner"
 	"github.com/startracex/tsgo/pkg/vfs"

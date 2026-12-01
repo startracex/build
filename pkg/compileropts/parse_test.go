@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/startracex/build/pkg/jsedit"
+	"github.com/startracex/properpack/pkg/jsedit"
 	"github.com/startracex/tsgo/pkg/core"
 )
 

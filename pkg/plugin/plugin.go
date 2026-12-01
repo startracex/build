@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/sourcemap"
 )
 
 // File is one emitted output file passed to Generate hooks.

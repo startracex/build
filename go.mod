@@ -1,4 +1,4 @@
-module github.com/startracex/build
+module github.com/startracex/properpack
 
 go 1.27.0
 

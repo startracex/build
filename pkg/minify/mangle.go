@@ -3,8 +3,8 @@ package minify
 import (
 	"sort"
 
-	"github.com/startracex/build/pkg/jsedit"
-	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/jsedit"
+	"github.com/startracex/properpack/pkg/sourcemap"
 )
 
 // mangle renames local bindings, returning the edits that rewrite every declaration and reference.

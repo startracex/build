@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/properpack/pkg/modpath"
 	"github.com/startracex/tsgo/pkg/core"
 )
 

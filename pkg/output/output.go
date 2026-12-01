@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/startracex/build/pkg/filepath"
-	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/modpath"
 )
 
 const (

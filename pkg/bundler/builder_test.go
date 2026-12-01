@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/startracex/build/pkg/modpath"
-	"github.com/startracex/build/pkg/plugin"
-	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/modpath"
+	"github.com/startracex/properpack/pkg/plugin"
+	"github.com/startracex/properpack/pkg/sourcemap"
 )
 
 // filesOf maps each emitted path to its text, so two builds can be compared as a whole.

@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/startracex/build/pkg/css"
-	"github.com/startracex/build/pkg/jsedit"
-	"github.com/startracex/build/pkg/minify"
-	"github.com/startracex/build/pkg/modpath"
-	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/css"
+	"github.com/startracex/properpack/pkg/jsedit"
+	"github.com/startracex/properpack/pkg/minify"
+	"github.com/startracex/properpack/pkg/modpath"
+	"github.com/startracex/properpack/pkg/sourcemap"
 )
 
 // minifiedFile is what one worker produced for one emitted file.

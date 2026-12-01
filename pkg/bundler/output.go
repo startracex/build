@@ -1,7 +1,7 @@
 package bundler
 
 import (
-	"github.com/startracex/build/pkg/filepath"
+	"github.com/startracex/properpack/pkg/filepath"
 	"github.com/startracex/tsgo/pkg/core"
 )
 

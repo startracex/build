@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/startracex/build/pkg/plugin"
+	"github.com/startracex/properpack/pkg/plugin"
 )
 
 // concurrencyProject writes a diamond plus a cycle,

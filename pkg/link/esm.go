@@ -7,12 +7,12 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/startracex/build/pkg/compileropts"
-	"github.com/startracex/build/pkg/filepath"
-	"github.com/startracex/build/pkg/jsedit"
-	"github.com/startracex/build/pkg/modpath"
-	"github.com/startracex/build/pkg/sourcemap"
-	"github.com/startracex/build/pkg/treeshake"
+	"github.com/startracex/properpack/pkg/compileropts"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/jsedit"
+	"github.com/startracex/properpack/pkg/modpath"
+	"github.com/startracex/properpack/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/treeshake"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 

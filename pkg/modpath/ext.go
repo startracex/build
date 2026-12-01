@@ -3,7 +3,7 @@ package modpath
 import (
 	"strings"
 
-	"github.com/startracex/build/pkg/filepath"
+	"github.com/startracex/properpack/pkg/filepath"
 	"github.com/startracex/tsgo/pkg/tspath"
 )
 

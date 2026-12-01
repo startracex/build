@@ -1,8 +1,8 @@
 package link
 
 import (
-	"github.com/startracex/build/pkg/sourcemap"
-	"github.com/startracex/build/pkg/treeshake"
+	"github.com/startracex/properpack/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/treeshake"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 

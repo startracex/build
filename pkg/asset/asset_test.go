@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/startracex/build/pkg/modpath"
+	"github.com/startracex/properpack/pkg/modpath"
 )
 
 func TestIsSource(t *testing.T) {

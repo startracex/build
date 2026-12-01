@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/startracex/build/pkg/filepath"
+	"github.com/startracex/properpack/pkg/filepath"
 )
 
 // testResolver resolves relative specifiers against the importer and treats bare specifiers as external.

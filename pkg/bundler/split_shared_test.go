@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/startracex/build/pkg/link"
+	"github.com/startracex/properpack/pkg/link"
 )
 
 // TestSharedChunkKeepsSideEffectImports guards an import with no bindings whose module moves into a shared chunk:

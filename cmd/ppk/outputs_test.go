@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/startracex/build/pkg/bundler"
-	"github.com/startracex/build/pkg/output"
+	"github.com/startracex/properpack/pkg/bundler"
+	"github.com/startracex/properpack/pkg/output"
 )
 
 func TestPlanOutputsRightAlignFormats(t *testing.T) {

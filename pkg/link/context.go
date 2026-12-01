@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/startracex/build/pkg/filepath"
-	"github.com/startracex/build/pkg/jsedit"
-	"github.com/startracex/build/pkg/treeshake"
+	"github.com/startracex/properpack/pkg/filepath"
+	"github.com/startracex/properpack/pkg/jsedit"
+	"github.com/startracex/properpack/pkg/treeshake"
 	"github.com/startracex/tsgo/pkg/ast"
 )
 

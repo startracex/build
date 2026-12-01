@@ -3,7 +3,7 @@ package minify
 import (
 	"sync"
 
-	"github.com/startracex/build/pkg/sourcemap"
+	"github.com/startracex/properpack/pkg/sourcemap"
 )
 
 // Cache shares results between calls that minify the same text,
