@@ -56,6 +56,7 @@ Compiler options that affect output come from `tsconfig.json` and are never over
 | `--conditions`                                                   | Extra `package.json` `"exports"` conditions, repeatable.                        |
 | `--concurrency`                                                  | Worker count (`-j`); `0` uses one per CPU, `1` runs inline.                     |
 | `--manifest`, `--public-path`                                    | Write `manifest.json`; prefix asset URLs.                                       |
+| `--watch`                                                        | Rebuild when a file the last build read changes.                                |
 
 ## Imports
 

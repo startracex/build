@@ -97,6 +97,8 @@ type Options struct {
 	Mode Mode
 	// CacheDir stores content-hashed transpile results relative to CWD through FS; empty disables the cache.
 	CacheDir string
+	// DepsCacheDir caches transpiled modules under node_modules only; empty disables it.
+	DepsCacheDir string
 	// CWD resolves relative entry and display paths; a wasm build may need to supply it.
 	CWD string
 	// RootDir bases paths under the output directory;
@@ -543,8 +545,9 @@ type bundler struct {
 	// loadFormat is the module format the graph is parsed for; each output links to its own format.
 	loadFormat Format
 	cache      *cache.TranspileCache
-	// redefine applies this build's define/drop rules, which are compiled once because
-	// compiling is what validates them and parses every defined value.
+	// depsCache serves node_modules modules and cache serves the rest.
+	depsCache *cache.TranspileCache
+	// redefine applies this build's define/drop rules, compiled once.
 	redefine *define.Rewriter
 	// prev is the graph a rebuild reuses unchanged modules from; it is nil once the walk is joined.
 	prev *bundler
@@ -569,8 +572,7 @@ type bundler struct {
 	// linkCache reuses the file-system lookups linking makes,
 	// which a split build would otherwise repeat for every file it links from the graph.
 	linkCache *link.Cache
-	// parseCache reuses the parse tree of every module,
-	// so a second output format or a rebuild does not parse the graph again.
+	// parseCache reuses module parse trees across outputs and rebuilds.
 	parseCache *link.ParseCache
 	// graph and types are evaluated on first use and read-only afterwards.
 	graph graphCache
@@ -725,9 +727,7 @@ func (e *emitter) merge() {
 type linkContext struct {
 	format Format
 	chunk  string
-	// internal names the modules this file contains; nil means every loaded module.
-	// A module the build put in another chunk reaches this file as an external import,
-	// so the linker would parse a body no output of this file reflects.
+	// internal names the modules this file contains; nil means all of them.
 	internal map[string]bool
 }
 
@@ -969,11 +969,12 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 	var js string
 	var jsMap *sourcemap.Map
 	cached := false
-	if b.cache != nil {
+	store := b.moduleCache(path)
+	if store != nil {
 		// The entry is the transpile result alone: plugins, define and drop rewrite the text after this point,
 		// so they are not part of the key, and their input already reaches it as src or path.
 		cacheKey = genCacheKey(path, src, emitOpts.Key())
-		if ent, ok := b.cache.Get(cacheKey); ok {
+		if ent, ok := store.Get(cacheKey); ok {
 			js = ent.JS
 			jsMap, err = sourcemap.ParseMap(ent.Map)
 			if err != nil {
@@ -992,8 +993,8 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 		if err != nil {
 			return fmt.Errorf("parse source map for %s: %w", path, err)
 		}
-		if b.cache != nil && cacheKey != "" {
-			b.cache.Put(cacheKey, cache.Entry{JS: js, Map: jsMap.JSON()})
+		if store != nil && cacheKey != "" {
+			store.Put(cacheKey, cache.Entry{JS: js, Map: jsMap.JSON()})
 		}
 	}
 	verbatim := false
@@ -1051,6 +1052,16 @@ func (b *bundler) processModule(id, path, src, sourceText string, loadedFromPlug
 		}
 	}
 	return nil
+}
+
+// moduleCache returns the cache that serves one module.
+func (b *bundler) moduleCache(path string) *cache.TranspileCache {
+	if b.depsCache != nil {
+		if _, ok := modpath.NodeModulesRel(path); ok {
+			return b.depsCache
+		}
+	}
+	return b.cache
 }
 
 // verbatimModule returns source text only when emit is a pure reprint;

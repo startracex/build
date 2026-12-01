@@ -3,6 +3,7 @@ module github.com/startracex/build
 go 1.27.0
 
 require (
+	github.com/fsnotify/fsnotify v1.10.1
 	github.com/startracex/tsgo v0.0.0-20261121092858-9b00c4f6e080
 	github.com/startracex/wangpkg v0.3.0
 	github.com/tdewolff/minify/v2 v2.25.0

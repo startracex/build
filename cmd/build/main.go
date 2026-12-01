@@ -5,13 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
+	"github.com/startracex/build/pkg/asset"
 	"github.com/startracex/build/pkg/bundler"
 	"github.com/startracex/tsgo/pkg/core"
 	"github.com/urfave/cli/v2"
@@ -61,6 +63,7 @@ func run(args []string, stderr, stdout io.Writer) error {
 			&cli.BoolFlag{Name: "bundle", Usage: "bundle bare package imports in library output"},
 			&cli.StringFlag{Name: "deps-dir", Aliases: []string{"depsDir"}, Usage: "directory for bundled packages in library output (default node_modules)"},
 			&cli.StringFlag{Name: "cache-dir", Aliases: []string{"cacheDir"}, Usage: "directory for transpile cache"},
+			&cli.StringFlag{Name: "deps-cache-dir", Aliases: []string{"depsCacheDir"}, Usage: "directory caching dependency transpile results; defaults to " + defaultDepsCacheDir + " under --watch"},
 			&cli.IntFlag{Name: "concurrency", Aliases: []string{"j"}, Usage: "workers for loading, rewriting, and minifying; 0 uses one per CPU, 1 runs every stage inline", Value: 0},
 			&cli.BoolFlag{Name: "manifest", Usage: "write manifest.json of emitted assets"},
 			&cli.StringFlag{Name: "public-path", Aliases: []string{"publicPath"}, Usage: "URL prefix for emitted assets"},
@@ -184,16 +187,17 @@ func action(c *cli.Context) error {
 		DepsDir:        c.String("deps-dir"),
 	}
 	base := bundler.Options{
-		External:    c.StringSlice("external"),
-		Bundle:      c.Bool("bundle"),
-		Conditions:  c.StringSlice("conditions"),
-		Alias:       alias,
-		Define:      define,
-		Drop:        c.StringSlice("drop"),
-		Minify:      c.Bool("minify"),
-		CacheDir:    c.String("cache-dir"),
-		Concurrency: c.Int("concurrency"),
-		RootDir:     c.String("root-dir"),
+		External:     c.StringSlice("external"),
+		Bundle:       c.Bool("bundle"),
+		Conditions:   c.StringSlice("conditions"),
+		Alias:        alias,
+		Define:       define,
+		Drop:         c.StringSlice("drop"),
+		Minify:       c.Bool("minify"),
+		CacheDir:     c.String("cache-dir"),
+		DepsCacheDir: c.String("deps-cache-dir"),
+		Concurrency:  c.Int("concurrency"),
+		RootDir:      c.String("root-dir"),
 
 		Entries: entries}
 	compilerOpts, err := applyTSConfig(c, &base, &baseOutput)
@@ -360,32 +364,45 @@ func writeBuild(c *cli.Context, ctx context.Context, opts bundler.Options) error
 		return nil
 	}
 	if c.Bool("watch") {
-		return watchBuild(c, ctx, opts, write)
+		return watchBuild(ctx, watchOptions(opts), write, c.App.ErrWriter)
 	}
 	_, err := bundler.Build(ctx, opts, write)
 	return err
 }
 
-// watchInterval is how often watchBuild looks for a change.
-const watchInterval = 200 * time.Millisecond
+// watchOptions fills in the defaults a watch build uses.
+func watchOptions(opts bundler.Options) bundler.Options {
+	if opts.DepsCacheDir == "" {
+		opts.DepsCacheDir = defaultDepsCacheDir
+	}
+	return opts
+}
 
-// watchBuild builds once and then again whenever an input changes.
-// It polls the files the last build read, so it needs no platform-specific notifications,
-// and it keeps going after a failed build, since the next save is the fix.
-func watchBuild(c *cli.Context, ctx context.Context, opts bundler.Options, write bundler.OutputWriter) error {
+// defaultDepsCacheDir caches dependency results inside node_modules, so a clean install clears them.
+const defaultDepsCacheDir = "node_modules/.build/deps"
+
+// watchDelay folds a burst of save events into one build.
+const watchDelay = 100 * time.Millisecond
+
+// watchBuild builds, then rebuilds when a file the last build read changes.
+// Build errors are logged and the loop keeps running.
+func watchBuild(ctx context.Context, opts bundler.Options, write bundler.OutputWriter, log io.Writer) error {
 	builder, err := bundler.NewBuilder(ctx, opts)
 	if err != nil {
 		return err
 	}
+	failed := false
 	rebuild := func() error {
 		result, err := builder.Rebuild(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
-			fmt.Fprintf(c.App.ErrWriter, "build: %s\n", err)
+			failed = true
+			fmt.Fprintf(log, "build: %s\n", err)
 			return nil
 		}
+		failed = false
 		for _, file := range result.Files {
 			if err := write(file); err != nil {
 				return err
@@ -396,44 +413,109 @@ func watchBuild(c *cli.Context, ctx context.Context, opts bundler.Options, write
 	if err := rebuild(); err != nil {
 		return err
 	}
-	state := stamps(builder.Inputs())
-	ticker := time.NewTicker(watchInterval)
-	defer ticker.Stop()
+
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		return fmt.Errorf("watch: %w", err)
+	}
+	defer watcher.Close()
+	watched := map[string]bool{}
+	read := builder.Inputs()
+	syncDirs(watcher, watched, log, read)
+	inputs := newInputSet(read)
+
+	// Armed per event, so a burst of saves runs one build.
+	delay := time.NewTimer(0)
+	if !delay.Stop() {
+		<-delay.C
+	}
+	defer delay.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
+		case event, ok := <-watcher.Events:
+			if !ok {
+				return nil
+			}
+			if !watchesEvent(event, inputs, failed) {
+				continue
+			}
+			delay.Reset(watchDelay)
+		case err, ok := <-watcher.Errors:
+			if !ok {
+				return nil
+			}
+			fmt.Fprintf(log, "build: watch: %s\n", err)
+		case <-delay.C:
+			if err := rebuild(); err != nil {
+				return err
+			}
+			read := builder.Inputs()
+			inputs = newInputSet(read)
+			syncDirs(watcher, watched, log, read)
 		}
-		inputs := builder.Inputs()
-		if maps.Equal(stamps(inputs), state) {
-			continue
-		}
-		if err := rebuild(); err != nil {
-			return err
-		}
-		state = stamps(builder.Inputs())
 	}
 }
 
-// stamp identifies one version of a file: a missing input keeps a zero stamp,
-// so a file that comes back counts as a change.
-type stamp struct {
-	mod  time.Time
-	size int64
+// watchesEvent reports whether an event matters.
+// While a build fails, a new source file matters too, since creating the missing module is the fix.
+func watchesEvent(event fsnotify.Event, inputs inputSet, failed bool) bool {
+	if event.Op == fsnotify.Chmod {
+		return false
+	}
+	if inputs.has(event.Name) {
+		return true
+	}
+	return failed && event.Op.Has(fsnotify.Create) && asset.SupportedSource(event.Name)
 }
 
-func stamps(paths []string) map[string]stamp {
-	out := make(map[string]stamp, len(paths))
+// inputSet matches paths the last build read.
+type inputSet map[string]bool
+
+func newInputSet(paths []string) inputSet {
+	set := make(inputSet, len(paths))
 	for _, path := range paths {
-		info, err := os.Stat(path)
-		if err != nil {
-			out[path] = stamp{}
+		set[watchKey(path)] = true
+	}
+	return set
+}
+
+func (s inputSet) has(path string) bool { return s[watchKey(path)] }
+
+// watchKey normalizes a path for comparison between a build report and a watcher event.
+func watchKey(path string) string {
+	key := filepath.ToSlash(path)
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	return key
+}
+
+// syncDirs watches the directories holding inputs.
+// A directory the watcher cannot open is reported and skipped rather than ending the loop.
+func syncDirs(watcher *fsnotify.Watcher, watched map[string]bool, errWriter io.Writer, inputs []string) {
+	want := make(map[string]bool, len(inputs))
+	for _, input := range inputs {
+		want[filepath.Dir(input)] = true
+	}
+	for dir := range want {
+		if watched[dir] {
 			continue
 		}
-		out[path] = stamp{mod: info.ModTime(), size: info.Size()}
+		if err := watcher.Add(dir); err != nil {
+			fmt.Fprintf(errWriter, "build: watch %s: %s\n", dir, err)
+			continue
+		}
+		watched[dir] = true
 	}
-	return out
+	for dir := range watched {
+		if want[dir] {
+			continue
+		}
+		_ = watcher.Remove(dir)
+		delete(watched, dir)
+	}
 }
 
 // writeFileString avoids a byte-slice conversion that would copy the whole file.

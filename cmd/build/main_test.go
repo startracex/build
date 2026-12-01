@@ -1,14 +1,21 @@
 package main
 
 import (
+	"context"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/fsnotify/fsnotify"
+	"github.com/startracex/build/pkg/bundler"
 	"github.com/urfave/cli/v2"
 )
 
@@ -1928,4 +1935,121 @@ export { url };
 	if !strings.Contains(string(body), `import("../js/lazy-`) {
 		t.Fatalf("chunk import is not relative to the entry directory:\n%s", body)
 	}
+}
+
+// TestWatchOptionsDefaultsDepsCache guards the dev loop: a watch build caches dependency
+// transpile results without being asked, and an explicit directory wins.
+func TestWatchOptionsDefaultsDepsCache(t *testing.T) {
+	if got := watchOptions(bundler.Options{}); got.DepsCacheDir != defaultDepsCacheDir {
+		t.Fatalf("deps cache = %q, want %q", got.DepsCacheDir, defaultDepsCacheDir)
+	}
+	if got := watchOptions(bundler.Options{DepsCacheDir: "custom"}); got.DepsCacheDir != "custom" {
+		t.Fatalf("explicit deps cache was replaced with %q", got.DepsCacheDir)
+	}
+}
+
+// TestWatchesEvent guards which file system events wake the dev loop.
+func TestWatchesEvent(t *testing.T) {
+	input := filepath.Join("dir", "src", "index.ts")
+	inputs := newInputSet([]string{input})
+	newFile := filepath.Join("dir", "src", "added.ts")
+	notes := filepath.Join("dir", "src", "notes.swp")
+	cases := []struct {
+		name   string
+		event  fsnotify.Event
+		failed bool
+		want   bool
+	}{
+		{"input written", fsnotify.Event{Name: input, Op: fsnotify.Write}, false, true},
+		{"input removed", fsnotify.Event{Name: input, Op: fsnotify.Remove}, false, true},
+		{"input chmod", fsnotify.Event{Name: input, Op: fsnotify.Chmod}, false, false},
+		{"other file written", fsnotify.Event{Name: notes, Op: fsnotify.Write}, false, false},
+		{"new source while healthy", fsnotify.Event{Name: newFile, Op: fsnotify.Create}, false, false},
+		{"new source while failing", fsnotify.Event{Name: newFile, Op: fsnotify.Create}, true, true},
+		{"new unsupported file while failing", fsnotify.Event{Name: notes, Op: fsnotify.Create}, true, false},
+		{"new directory while failing", fsnotify.Event{Name: filepath.Join("dir", "src", "vendor"), Op: fsnotify.Create}, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := watchesEvent(tc.event, inputs, tc.failed); got != tc.want {
+				t.Fatalf("watchesEvent(%s, %v) = %v, want %v", tc.event.Op, tc.failed, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestWatchKeyMatchesInputs guards the path comparison between a build report and a watcher event:
+// builds report slash paths, watchers report native ones, and Windows ignores case.
+func TestWatchKeyMatchesInputs(t *testing.T) {
+	slash := "/tmp/app/src/index.ts"
+	inputs := newInputSet([]string{slash})
+	if !inputs.has(filepath.FromSlash(slash)) {
+		t.Fatalf("native spelling of %q did not match", slash)
+	}
+	cased := "/tmp/app/src/INDEX.ts"
+	if got, want := newInputSet([]string{cased}).has(strings.ToLower(cased)), runtime.GOOS == "windows"; got != want {
+		t.Fatalf("case folding = %v, want %v", got, want)
+	}
+}
+
+// TestWatchRebuildsOnChange guards the loop end to end: a first build, a save, and a second build.
+// It waits on the writer instead of sleeping a fixed time, so a slow CI runner only takes longer.
+func TestWatchRebuildsOnChange(t *testing.T) {
+	dir := t.TempDir()
+	entry := filepath.Join(dir, "index.ts")
+	out := filepath.Join(dir, "app.mjs")
+	if err := os.WriteFile(entry, []byte("export const n = 1;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var mu sync.Mutex
+	var builds []string
+	write := func(file bundler.Output) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if file.Path == out {
+			builds = append(builds, file.Data)
+		}
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- watchBuild(ctx, bundler.Options{
+			Mode:        bundler.ModeApp,
+			Concurrency: 1,
+			Entries:     []string{entry},
+			Outputs:     []bundler.OutputOptions{{OutFile: out}},
+		}, write, io.Discard)
+	}()
+	waitForBuilds(t, &mu, &builds, 1)
+	if err := os.WriteFile(entry, []byte("export const n = 2;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitForBuilds(t, &mu, &builds, 2)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("watch: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if last := builds[len(builds)-1]; !strings.Contains(last, "n = 2") {
+		t.Fatalf("the change did not reach the output:\n%s", last)
+	}
+}
+
+// waitForBuilds waits for the writer to report at least n builds, giving a slow runner five seconds.
+func waitForBuilds(t *testing.T, mu *sync.Mutex, builds *[]string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		got := len(*builds)
+		mu.Unlock()
+		if got >= n {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("watch produced %d builds, want %d", len(*builds), n)
 }

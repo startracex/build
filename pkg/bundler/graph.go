@@ -115,6 +115,7 @@ func loadGraphWith(ctx context.Context, opts Options, outputs []OutputOptions, p
 		resolution = core.ModuleKindCommonJS
 	}
 	transpileCache := newTranspileCache(opts.FS, cwd, opts.CacheDir)
+	depsCache := newTranspileCache(opts.FS, cwd, opts.DepsCacheDir)
 	compilerOpts := opts.compilerOptions()
 	workers := resolveConcurrency(opts.Concurrency)
 	// A rebuild keeps the trees the last build parsed; a first build starts empty.
@@ -141,6 +142,7 @@ func loadGraphWith(ctx context.Context, opts Options, outputs []OutputOptions, p
 		sourceMap:    anySourceMap(outputs, compilerOpts),
 		compilerOpts: compilerOpts,
 		cache:        transpileCache,
+		depsCache:    depsCache,
 		pages:        entries.pages,
 		linkCache:    &link.Cache{},
 		parseCache:   parseCache,

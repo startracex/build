@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1084,6 +1085,68 @@ export async function load() {
 	if !sawChunk {
 		t.Fatalf("no chunk files: %#v", result.Files)
 	}
+}
+
+// The dependency cache holds the packages a dev loop reads again and again, and nothing else:
+// a project module is edited constantly, so caching it there would only accumulate stale entries.
+func TestDepsCacheCachesPackagesOnly(t *testing.T) {
+	dir := t.TempDir()
+	depsCache := filepath.Join(dir, "node_modules", ".build", "deps")
+	writeFile(t, filepath.Join(dir, "node_modules", "dep", "package.json"), `{"name":"dep","type":"module","module":"index.js"}`)
+	writeFile(t, filepath.Join(dir, "node_modules", "dep", "index.js"), `export const dep = 1;
+`)
+	writeFile(t, filepath.Join(dir, "src", "index.ts"), `import { dep } from "dep";
+export const value = dep;
+`)
+	opts := Options{
+		Mode:         ModeApp,
+		Entries:      []string{filepath.Join(dir, "src", "index.ts")},
+		Outputs:      []OutputOptions{{OutFile: filepath.Join(dir, "out.mjs")}},
+		DepsCacheDir: depsCache,
+	}
+	before, err := Generate(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(depsCache)
+	if err != nil {
+		t.Fatalf("dependency cache not written: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("cache holds %d entries, want the one dependency: %v", len(entries), namesOf(entries))
+	}
+	entry := filepath.Join(depsCache, entries[0].Name())
+	first, err := os.Stat(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := Generate(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := filesOf(after), filesOf(before); !maps.Equal(got, want) {
+		t.Fatalf("cached build output differs:\n%v\n---\n%v", got, want)
+	}
+	// A hit is never written back, so the entry keeps the time the first build stamped on it.
+	reused, err := os.Stat(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reused.ModTime().Equal(first.ModTime()) {
+		t.Fatalf("dependency entry rewritten on a hit: %v -> %v", first.ModTime(), reused.ModTime())
+	}
+	entries, err = os.ReadDir(depsCache)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("a second build changed the entry count: %v %v", err, namesOf(entries))
+	}
+}
+
+func namesOf(entries []os.DirEntry) []string {
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
 }
 
 func TestTranspileCache(t *testing.T) {
